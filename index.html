@@ -875,6 +875,68 @@ function barList(rows,fmt=v=>v){
   return `<div class="bars">${rows.map(r=>`<div class="bar" title="${esc(r.label+': '+fmt(r.value)+(r.sub?' · '+r.sub:''))}"><div class="bl">${esc(r.label)}</div><div class="bt"><i style="width:${Math.max(2,r.value/m*100)}%"></i></div><div class="bv">${esc(fmt(r.value))}${r.sub?` <span>·</span> ${esc(r.sub)}`:''}</div></div>`).join('')}</div>`;
 }
 function groupBy(list,key,val=()=>1){const m=new Map();list.forEach(b=>{const k=key(b);if(!k)return;m.set(k,(m.get(k)||0)+val(b))});return[...m].map(([label,value])=>({label,value}))}
+/* ============ KI-Analysen (Geschmacksprofil, Lücken) ============ */
+const AI_AN_SYSTEM=`Du bist ein erfahrener, ehrlicher Whisky-Berater in einer Sammel-App (Sprache: Deutsch, Schweiz, kein ß).
+Du bekommst die Sammlung und die Degustationsbewertungen einer Person (Noten 0 bis 100, Tags, Notizen).
+Regeln:
+- Stütze dich nur auf die gelieferten Daten. Erfinde keine Vorlieben, die nicht belegt sind. Wenn Daten dünn sind, sag das.
+- Empfiehl nur real existierende, gut bekannte Abfüllungen (Brennerei und Name). Keine Preise, keine Bezugsquellen, keine Barcodes.
+- Schreibe kurz, konkret und freundlich. Keine Floskeln.`;
+const AI_PROFILE_SCHEMA={type:'OBJECT',properties:{
+  summary:{type:'STRING',description:'2 bis 4 Sätze: Was schmeckt dieser Person?'},
+  likes:{type:'ARRAY',items:{type:'STRING'},description:'Stilmerkmale, die sie mag, je mit kurzer Begründung aus den Daten'},
+  dislikes:{type:'ARRAY',items:{type:'STRING'},description:'Stilmerkmale, die ihr weniger liegen (nur wenn belegt)'},
+  tip:{type:'STRING',description:'Ein konkreter Tipp, was sie als Nächstes probieren könnte'}},required:['summary','likes']};
+const AI_GAPS_SCHEMA={type:'OBJECT',properties:{
+  summary:{type:'STRING',description:'1 bis 2 Sätze zur Sammlung insgesamt'},
+  gaps:{type:'ARRAY',items:{type:'OBJECT',properties:{
+    title:{type:'STRING',description:'Was fehlt, z. B. «Kein Islay-Rauch»'},why:{type:'STRING'},
+    name:{type:'STRING',description:'Beispiel-Abfüllung'},distillery:{type:'STRING'}},required:['title','why','name']}}},required:['summary','gaps']};
+function aiCollectionText(){
+  const cut=(x,n=80)=>String(x||'').replace(/\s+/g,' ').trim().slice(0,n);
+  const bl=D.bottles.slice(0,200).map(b=>[b.name,b.distillery,b.region,b.cask,b.age?b.age+' J.':'',b.abv?b.abv+' %':'',qty(b)>1?qty(b)+' Stk.':'',b.rating!=null?'Note '+b.rating:'',cut(b.notes)?'«'+cut(b.notes)+'»':''].filter(Boolean).join(' | '));
+  const tl=D.tastings.filter(t=>t.score!=null).slice(-200).map(t=>[t.whisky?.name,t.whisky?.distillery,'Punkte '+t.score,(t.tags||[]).join(', '),cut(t.nose,60)&&'Nase: '+cut(t.nose,60),cut(t.palate,60)&&'Gaumen: '+cut(t.palate,60),cut(t.finish,60)&&'Abgang: '+cut(t.finish,60)].filter(Boolean).join(' | '));
+  const wl=D.wishlist.slice(0,60).map(w=>[w.name,w.distillery].filter(Boolean).join(' | '));
+  return `SAMMLUNG (${bl.length}):\n${bl.join('\n')||'–'}\n\nDEGUSTATIONEN MIT PUNKTEN (${tl.length}):\n${tl.join('\n')||'–'}\n\nWUNSCHLISTE (${wl.length}):\n${wl.join('\n')||'–'}`;
+}
+const AI_AN={};
+async function aiAnalyse(kind){
+  const rated=D.bottles.filter(b=>b.rating!=null).length+D.tastings.filter(t=>t.score!=null).length;
+  if(kind==='profil'&&rated<5){AI_AN[kind]={err:'Für ein Geschmacksprofil brauche ich mindestens 5 Bewertungen (Noten bei Flaschen oder Punkte in Degustationen). Du hast '+rated+'.'};render();return}
+  if(kind==='luecken'&&D.bottles.length<5){AI_AN[kind]={err:'Für die Lückenanalyse brauche ich mindestens 5 Flaschen in der Sammlung.'};render();return}
+  if(!UI.aiAnOk){
+    if(!confirm('Für die Analyse werden Namen, Noten, Tags und kurze Notizen deiner Flaschen, Degustationen und Wunschliste an Google (Gemini) gesendet. Preise, Händler und Kaufdaten gehören nicht dazu. Fortfahren?'))return;
+    UI.aiAnOk=true;
+  }
+  AI_AN[kind]={busy:true};render();
+  try{
+    const txt=aiCollectionText();
+    const q=kind==='profil'
+      ?'Beschreibe das Geschmacksprofil dieser Person anhand ihrer Bewertungen. Gewichte hohe Punkte stärker als tiefe.'
+      :'Finde bis zu 5 Lücken in dieser Sammlung (Regionen, Stile, Fassarten, Altersstufen), die zum Geschmack der Person passen könnten, und nenne pro Lücke eine konkrete, bekannte Abfüllung als Beispiel. Schlage nichts vor, was schon in Sammlung oder Wunschliste steht.';
+    const res=await aiCall([{text:q+'\n\n'+txt}],{schema:kind==='profil'?AI_PROFILE_SCHEMA:AI_GAPS_SCHEMA,system:AI_AN_SYSTEM,max:4096});
+    AI_AN[kind]={res,ts:Date.now()};
+  }catch(e){AI_AN[kind]={err:e.message}}
+  if(UI.tab==='sammlung'&&UI.collView==='stats')render();
+}
+function aiAnalysisHTML(){
+  if(!AI.on())return '';
+  const box=(kind,title,btn,body)=>{const st=AI_AN[kind];return `<div class="box" style="margin-top:14px"><label style="margin:0">${title}</label>${st?.busy?'<p class="muted sm">KI analysiert …</p>':''}${st?.err?`<div class="note bad">${esc(st.err)}</div>`:''}${st?.res?body(st.res):''}<div class="row wrap"><button class="btn" data-an="${kind}" ${st?.busy?'disabled':''}>${st?.res?'Neu erstellen':btn}</button></div></div>`};
+  const li=a=>(Array.isArray(a)?a:[]).filter(Boolean).map(x=>`<li>${esc(x)}</li>`).join('');
+  return `<h3 class="sub">KI-Analyse</h3>`
+   +box('profil','Mein Geschmacksprofil','✨ Profil erstellen',r=>`<p style="margin:6px 0">${esc(r.summary)}</p>${li(r.likes)?`<h4 class="sm muted" style="margin:10px 0 2px">Das magst du</h4><ul class="clog">${li(r.likes)}</ul>`:''}${li(r.dislikes)?`<h4 class="sm muted" style="margin:10px 0 2px">Weniger dein Ding</h4><ul class="clog">${li(r.dislikes)}</ul>`:''}${r.tip?`<p class="sm" style="margin:10px 0 0"><b>Tipp:</b> ${esc(r.tip)}</p>`:''}`)
+   +box('luecken','Lücken in meiner Sammlung','✨ Lücken finden',r=>`<p style="margin:6px 0">${esc(r.summary)}</p>${(Array.isArray(r.gaps)?r.gaps:[]).slice(0,6).map((g,i)=>`<div class="vrow" style="align-items:flex-start;flex-wrap:wrap"><div style="flex:1 1 220px"><b style="white-space:normal">${esc(g.title)}</b><div class="sm muted">${esc(g.why)}</div><div class="sm">Beispiel: ${esc(g.distillery&&!String(g.name).toLowerCase().includes(String(g.distillery).toLowerCase())?g.distillery+' – '+g.name:g.name)}</div></div><button class="btn" data-wish="${i}">Auf Wunschliste</button></div>`).join('')}`)
+   +'<p class="sm muted" style="margin:10px 0 0">KI-Einschätzungen können falsch sein und sind keine Kaufberatung. Gesendet werden Namen, Noten, Tags und kurze Notizen.</p>';
+}
+function bindAnalysis(v){
+  $$('[data-an]',v).forEach(b=>b.onclick=()=>aiAnalyse(b.dataset.an));
+  $$('[data-wish]',v).forEach(b=>b.onclick=()=>{
+    const g=AI_AN.luecken?.res?.gaps?.[b.dataset.wish];if(!g)return;
+    if(D.wishlist.some(w=>w.name.toLowerCase()===String(g.name).toLowerCase())){toast('Steht schon auf der Wunschliste');return}
+    put('wishlist',{id:uid(),name:String(g.name).slice(0,120),distillery:String(g.distillery||'').slice(0,80),barcode:'',image:'',note:'KI-Vorschlag: '+String(g.title||'').slice(0,100),target:null,seen:null,prio:'normal',added:Date.now()});
+    b.disabled=true;b.textContent='Hinzugefügt';toast('Auf deiner Wunschliste');
+  });
+}
 function statsHTML(){
   const B=D.bottles;
   if(!B.length)return '<div class="empty"><b>Noch keine Daten</b>Sobald du Flaschen erfasst hast, erscheinen hier Auswertungen.</div>';
@@ -928,7 +990,7 @@ function rColl(v){
   const rated=D.bottles.filter(b=>b.rating!=null),avg=rated.length?Math.round(rated.reduce((s,b)=>s+b.rating,0)/rated.length):null;
   const cvSeg=`<div class="seg" style="margin-bottom:22px;max-width:360px"><button class="btn ${UI.collView==='stats'?'':'on'}" data-cv="liste">Flaschen</button><button class="btn ${UI.collView==='stats'?'on':''}" data-cv="stats">Statistik</button></div>`;
   const bindCv=()=>$$('[data-cv]',v).forEach(b=>b.onclick=()=>{UI.collView=b.dataset.cv;render()});
-  if(UI.collView==='stats'){v.innerHTML=cvSeg+statsHTML();bindCv();return}
+  if(UI.collView==='stats'){v.innerHTML=cvSeg+statsHTML()+aiAnalysisHTML();bindCv();bindAnalysis(v);return}
   v.innerHTML=cvSeg+`<section class="stats">
     <div class="stat"><span>Flaschen</span><b>${n}</b></div>
     <div class="stat"><span>Einstand</span><b>${money(ein)}</b></div>
@@ -987,6 +1049,7 @@ function openBottle(id,pre,opts){
   <div class="g2"><div><label>Anzahl Flaschen</label><input name="count" type="number" min="1" step="1" inputmode="numeric" value="${qty(b)}"></div><div><label>&nbsp;</label><span class="muted sm">Dieselbe Flasche mehrfach? Hier die Anzahl eintragen. Füllstand und Status gelten für die angebrochene.</span></div></div>
   <div><label>Füllstand</label><div class="row"><input name="fill" type="range" min="0" max="100" step="5" value="${b.fill}"><span class="range-val" data-fv>${b.fill} %</span></div></div>
   <div class="g2"><div><label>Einstandspreis (privat)</label><input name="price" type="number" step="0.05" min="0" inputmode="decimal" value="${b.price??''}"></div><div><label>Note (0–100)</label><input name="rating" type="number" min="0" max="100" inputmode="numeric" value="${b.rating??''}" placeholder="–"></div></div>
+  ${AI.on()?'<div class="row wrap"><button class="btn" data-a="aireceipt">✨ Beleg lesen (Preis, Datum, Händler)</button><input type="file" accept="image/*" hidden data-aireceipt></div><div data-rr></div>':''}
   <div class="g2"><div><label>Kaufdatum (privat)</label><input name="bought" type="date" value="${esc(b.bought||'')}"></div><div><label>Gekauft bei (privat)</label><input name="shop" value="${esc(b.shop||'')}" placeholder="z. B. Händler, Ort"></div></div>
   ${PRICE_HTML('Aktueller Marktpreis (privat)')}
   <div><label>Notizen (für Freunde sichtbar, wenn du teilst)</label><textarea name="notes">${esc(b.notes)}</textarea></div>
@@ -1014,12 +1077,37 @@ function openBottle(id,pre,opts){
   const search=async()=>{const q=f('q').value.trim();await lookupInto($('[data-r]',d),q,pick);if(/^\d{8,14}$/.test(q)&&!f('barcode').value.trim()){f('barcode').value=q;dirty=true}};
   f('q').addEventListener('keydown',e=>{if(e.key==='Enter')search()});
   $('[data-aifile]',d)?.addEventListener('change',e=>{const fl=e.target.files[0];e.target.value='';aiPhoto($('[data-r]',d),fl,pick)});
+  const setF=(n,v)=>{f(n).value=v;f(n).dispatchEvent(new Event('input',{bubbles:true}))};
+  const applyReceipt=(rc,it)=>{
+    const out=$('[data-rr]',d),parts=[];
+    if(!f('name').value.trim()){setF('name',it.name);if(it.distillery&&!f('distillery').value)setF('distillery',it.distillery);if(it.abv&&!f('abv').value)setF('abv',it.abv);if(it.volume&&!f('volume').value)setF('volume',it.volume)}
+    if(it.price!=null){setF('price',it.price);parts.push('Preis '+it.price)}
+    if(rc.date){setF('bought',rc.date);parts.push('Datum '+fmtDate(rc.date))}
+    if(rc.shop){setF('shop',rc.shop);parts.push(rc.shop)}
+    if(it.quantity>1&&Number(f('count').value)<=1){setF('count',it.quantity);parts.push(it.quantity+' Flaschen')}
+    const cur=rc.currency&&rc.currency!==D.settings.currency;
+    out.innerHTML=`<p class="ok sm">Vom Beleg übernommen: ${esc(parts.join(' · ')||it.name)}. Bitte kurz prüfen.</p>${cur?`<div class="note bad">Der Beleg ist in ${esc(rc.currency)}, deine App-Währung ist ${esc(D.settings.currency)}. Der Preis wurde nicht umgerechnet.</div>`:''}`;
+  };
+  const readReceipt=async fl=>{
+    const out=$('[data-rr]',d);out.innerHTML='<p class="muted sm">KI liest den Beleg …</p>';
+    try{
+      const rc=await aiReceipt(fl);
+      if(!rc.items.length){out.innerHTML='<div class="note"><b>Auf dem Beleg wurde keine Whisky-Position erkannt.</b> Näher ran oder gerade fotografieren.</div>';return}
+      const nameToks=tokenKeys(f('name').value);
+      const match=nameToks.length?rc.items.find(i=>{const k=tokenKeys(i.name);return nameToks.every(t=>k.some(x=>x.includes(t)||t.includes(x)))}):null;
+      if(match||rc.items.length===1){applyReceipt(rc,match||rc.items[0]);return}
+      out.innerHTML=`<p class="muted sm">Welche Position gehört zu dieser Flasche?</p><div class="results">${rc.items.map((i,n)=>`<button class="res" data-ri="${n}"><span class="ph"></span><span><b>${esc(i.name)}</b><small>${esc([i.price!=null?i.price+' '+(rc.currency||''):'',i.quantity>1?i.quantity+' Stk.':'',i.volume?i.volume+' ml':''].filter(Boolean).join(' · '))}</small></span></button>`).join('')}</div>`;
+      $$('[data-ri]',out).forEach(b=>b.onclick=()=>applyReceipt(rc,rc.items[b.dataset.ri]));
+    }catch(e){out.innerHTML=`<div class="note bad"><b>KI-Anfrage fehlgeschlagen.</b> ${esc(e.message)}</div>`}
+  };
+  $('[data-aireceipt]',d)?.addEventListener('change',e=>{const fl=e.target.files[0];e.target.value='';if(fl)readReceipt(fl)});
   priceBox(d,{getName:()=>f('name').value,getCode:()=>f('barcode').value.trim(),getBrand:()=>f('distillery').value,onApply:p=>{f('mprice').value=p}});
   d.addEventListener('click',async e=>{
     const a=e.target.closest('[data-a]')?.dataset.a;if(!a)return;
     if(a==='search')search();
     if(a==='aiclass'){const q=f('q').value.trim()||f('name').value.trim();if(!q){f('q').focus();return}aiSuggest($('[data-r]',d),q,pick)}
     if(a==='aiphoto')$('[data-aifile]',d).click();
+    if(a==='aireceipt')$('[data-aireceipt]',d).click();
     if(a==='scan'){const c=await scanBarcode();if(c){const own=isNew&&ownedBottle(c);if(own){const v=await askDup(own,'scan');if(v==='plus'){const n=qty(own)+1;put('bottles',{...own,count:n});toast('Anzahl erhöht: '+own.name+' ×'+n);d.close();return}if(v==='open'){d.close();openBottle(own.id);return}if(v!=='new')return}f('q').value=c;search()}}
     if(a==='photo')$('[data-file]',d).click();
     if(a==='rmimg'){img='';src0='';pic()}
@@ -1038,8 +1126,13 @@ function openBottle(id,pre,opts){
 }
 
 /* ============ Version und Änderungsprotokoll ============ */
-const APP_VERSION='1.15.2';
+const APP_VERSION='1.16.0';
 const CHANGELOG=[
+  {v:'1.16.0',d:'2026-12-10',t:[
+    'KI prüft Vorschläge: Beim Einordnen und Erkennen vergleicht die App Alkohol, Inhalt und Alter mit der gemeinsamen Datenbank und markiert Abweichungen (⚠) oder Übereinstimmungen (✓).',
+    'Neu beim Erfassen einer Flasche: «Beleg lesen». Foto vom Kassenzettel oder Shop-Screenshot füllt Preis, Kaufdatum, Händler und Anzahl aus.',
+    'Neu in der Statistik: «Mein Geschmacksprofil» und «Lücken in meiner Sammlung» (mit Knopf «Auf Wunschliste»). Beides startet nur auf Knopfdruck.',
+  ]},
   {v:'1.15.2',d:'2026-12-10',t:[
     'Degustation: Die Whiskys bleiben jetzt in der Reihenfolge, in der du sie hinzugefügt hast, auch nach dem Bewerten. Mit «Rangliste» siehst du sie wie bisher nach Punkten sortiert.',
   ]},
@@ -1314,13 +1407,13 @@ const AI_ITEM={type:'OBJECT',properties:{
   note:{type:'STRING',description:'Kurzer Hinweis, z. B. Unsicherheit oder Fundstelle'},
   confidence:{type:'STRING',enum:['hoch','mittel','tief']}},required:['name','confidence']};
 const AI_SCHEMA={type:'OBJECT',properties:{whiskies:{type:'ARRAY',items:AI_ITEM},remark:{type:'STRING',description:'Optionaler Hinweis an die Person'}},required:['whiskies']};
-async function aiCall(parts,{schema=AI_SCHEMA,max=8192}={}){
+async function aiCall(parts,{schema=AI_SCHEMA,max=8192,system=AI_SYSTEM}={}){
   const key=AI.key();if(!key)throw new Error('Kein KI-Schlüssel hinterlegt (Konto → KI-Assistent).');
   const ac=new AbortController(),to=setTimeout(()=>ac.abort(),90000);
   let r;
   try{
     r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${AI.model()}:generateContent`,{method:'POST',signal:ac.signal,headers:{'content-type':'application/json','x-goog-api-key':key},
-      body:JSON.stringify({systemInstruction:{parts:[{text:AI_SYSTEM}]},contents:[{role:'user',parts}],generationConfig:{responseMimeType:'application/json',responseSchema:schema,maxOutputTokens:max,temperature:0.2}})});
+      body:JSON.stringify({systemInstruction:{parts:[{text:system}]},contents:[{role:'user',parts}],generationConfig:{responseMimeType:'application/json',responseSchema:schema,maxOutputTokens:max,temperature:0.2}})});
   }catch(e){throw new Error(e.name==='AbortError'?'Die KI hat nicht rechtzeitig geantwortet.':'Die KI ist nicht erreichbar. Prüfe deine Verbindung.')}
   finally{clearTimeout(to)}
   let j={};try{j=await r.json()}catch{}
@@ -1348,17 +1441,58 @@ function aiItems(res){
     barcode:'',image:'',thumb:'',src:'KI-Vorschlag',ai:true
   })).filter(w=>w.name);
 }
+/* KI-Vorschläge mit der gemeinsamen Datenbank abgleichen: Abweichungen markieren, Treffer bestätigen */
+async function aiVerify(items){
+  await Promise.all(items.slice(0,40).map(async w=>{
+    try{
+      const hits=await catSearch(w.name);
+      const m=hits.map(h=>({h,x:tokenKeys(h.name).length})).sort((a,b)=>a.x-b.x)[0]?.h;
+      if(!m)return;
+      const diffs=[];let same=0;
+      const cmp=(a,b,ok,txt)=>{if(a&&b){if(ok(a,b))same++;else diffs.push(txt)}};
+      cmp(w.abv,m.abv,(a,b)=>Math.abs(a-b)<=0.6,`Alkohol ${m.abv} % statt ${w.abv} %`);
+      cmp(w.volume,m.volume,(a,b)=>a===b,`Inhalt ${m.volume} ml statt ${w.volume} ml`);
+      cmp(w.age,m.age,(a,b)=>a===b,`Alter ${m.age} statt ${w.age} Jahre`);
+      const add=t=>{w.note=(w.note?w.note+' · ':'')+t};
+      if(diffs.length){add('⚠ Datenbank weicht ab: '+diffs.join(', '));if(w.confidence==='hoch')w.confidence='mittel';w.dbDiff=true}
+      else if(same){add('✓ stimmt mit der Datenbank überein');w.dbOk=true}
+    }catch{}
+  }));
+  return items;
+}
 /* Whiskys aus Bildern und/oder Text erkennen */
 async function aiWhiskies({files=[],text=''}){
   const content=[];
   for(const f of files.slice(0,6))content.push(await aiImageBlock(f));
   content.push({text:(files.length?`Erkenne alle Whiskys auf ${files.length>1?'diesen Bildern':'diesem Bild'}.`:'Erkenne alle Whiskys in diesem Text.')+(text?`\n\n${text.slice(0,6000)}`:'')});
-  return aiItems(await aiCall(content));
+  return aiVerify(aiItems(await aiCall(content)));
 }
 /* Einen Namen einordnen: bis zu drei plausible Abfüllungen */
 async function aiClassify(name){
   const res=await aiCall([{text:`Ordne diesen Whisky ein: «${name.slice(0,200)}». Nenne bis zu drei plausible Abfüllungen, die wahrscheinlichste zuerst. Setze nur Angaben, die du für genau diese Abfüllung sicher weisst.`}]);
-  return aiItems(res).slice(0,3);
+  return aiVerify(aiItems(res).slice(0,3));
+}
+const AI_RECEIPT_SYSTEM=`Du liest Kassenzettel, Rechnungen, Bestellbestätigungen und Shop-Screenshots für eine Whisky-Sammel-App (Deutsch, Schweiz).
+Regeln:
+- Erfasse nur Whisky-Positionen (auch Whiskey, Bourbon, Rye, Single Malt). Ignoriere andere Waren, Versand, Rabatte, Taschen, Zwischensummen.
+- Erfinde nichts. Was nicht lesbar ist, bleibt null bzw. leer.
+- price ist der Preis pro Flasche (Einzelpreis) in der Währung des Belegs. Stehen mehrere Flaschen derselben Position drauf, setze quantity.
+- date ist das Kaufdatum im Format JJJJ-MM-TT, shop der Name des Händlers (mit Ort, wenn ersichtlich). currency als Kürzel (CHF, EUR, USD …).`;
+const AI_RECEIPT_SCHEMA={type:'OBJECT',properties:{
+  shop:{type:'STRING'},date:{type:'STRING',nullable:true},currency:{type:'STRING'},
+  items:{type:'ARRAY',items:{type:'OBJECT',properties:{
+    name:{type:'STRING'},distillery:{type:'STRING'},
+    price:{type:'NUMBER',nullable:true,description:'Einzelpreis pro Flasche'},quantity:{type:'INTEGER',nullable:true},
+    volume:{type:'INTEGER',nullable:true},abv:{type:'NUMBER',nullable:true}},required:['name']}}},required:['items']};
+async function aiReceipt(file){
+  const res=await aiCall([await aiImageBlock(file),{text:'Lies die Whisky-Positionen, den Händler, das Datum und die Währung von diesem Beleg ab.'}],{schema:AI_RECEIPT_SCHEMA,system:AI_RECEIPT_SYSTEM,max:4096});
+  const items=(Array.isArray(res.items)?res.items:[]).map(i=>({
+    name:String(i.name||'').trim().slice(0,120),distillery:String(i.distillery||'').trim().slice(0,80),
+    price:aiNum(i.price),quantity:aiNum(i.quantity)?Math.round(aiNum(i.quantity)):1,
+    volume:aiNum(i.volume)?Math.round(aiNum(i.volume)):null,abv:aiNum(i.abv)
+  })).filter(i=>i.name);
+  const dt=/^\d{4}-\d{2}-\d{2}$/.test(String(res.date||''))?res.date:'';
+  return{shop:String(res.shop||'').trim().slice(0,80),date:dt,currency:String(res.currency||'').trim().toUpperCase().slice(0,5),items};
 }
 function renderPickItems(el,items,onPick,extra=''){
   el.innerHTML=items.map((it,i)=>`<button class="res" data-i="${i}">${it.thumb?`<img src="${esc(it.thumb)}" alt="">`:'<span class="ph"></span>'}<span><b>${esc(it.name)}</b><small>${esc([it.note||it.distillery,it.age?it.age+' J.':'',it.abv?it.abv+' %':'',it.volume?it.volume+' ml':'',it.barcode,it.src].filter(Boolean).join(' · '))}</small></span></button>`).join('')+extra;
@@ -1958,7 +2092,7 @@ function rAccount(v){
     <div><label>Modell</label><select id="aimodel">${AI_MODELS.map(([id,t])=>`<option value="${id}" ${id===AI.model()?'selected':''}>${t}</option>`).join('')}</select></div>
     <label class="chk"><input type="checkbox" id="aisync" ${AI_SYNC?'checked':''}> Auf allen meinen Geräten verwenden (im Konto speichern)</label>
     <div class="row wrap"><button class="btn pri" id="aisave">Speichern</button><button class="btn" id="aitest" ${AI.on()?'':'disabled'}>Testen</button>${AI.on()?'<button class="btn ghost danger" id="aiclear">Schlüssel entfernen</button>':''}<span class="sm muted" id="aist">${AI.on()?'Aktiv':''}</span></div>
-    <p class="sm muted" style="margin:0">Standardmässig bleibt der Schlüssel nur auf diesem Gerät (nicht im Konto, nicht im Backup). Mit dem Haken oben wird er in deinem Konto abgelegt und auf jedem Gerät nach der Anmeldung übernommen. Nur du kannst ihn lesen, aber wer Zugriff auf dein Konto bekommt, sieht ihn ebenfalls. Beim Abmelden wird er vom Gerät entfernt. Anfragen gehen direkt von deinem Gerät an Google. Dorthin werden Fotos und Texte gesendet, die du der KI gibst. Im kostenlosen Tarif darf Google diese Inhalte zur Verbesserung seiner Produkte verwenden, sende daher nichts Privates. Das Gratis-Kontingent ist begrenzt (Anfragen pro Minute und Tag). Einen kostenlosen Schlüssel erstellst du unter aistudio.google.com/apikey.</p></div>
+    <p class="sm muted" style="margin:0">Standardmässig bleibt der Schlüssel nur auf diesem Gerät (nicht im Konto, nicht im Backup). Mit dem Haken oben wird er in deinem Konto abgelegt und auf jedem Gerät nach der Anmeldung übernommen. Nur du kannst ihn lesen, aber wer Zugriff auf dein Konto bekommt, sieht ihn ebenfalls. Beim Abmelden wird er vom Gerät entfernt. Anfragen gehen direkt von deinem Gerät an Google. Dorthin werden Fotos und Texte gesendet, die du der KI gibst. Für die Analysen in der Statistik sind das Namen, Noten, Tags und kurze Notizen deiner Sammlung. Im kostenlosen Tarif darf Google diese Inhalte zur Verbesserung seiner Produkte verwenden, sende daher nichts Privates. Das Gratis-Kontingent ist begrenzt (Anfragen pro Minute und Tag). Einen kostenlosen Schlüssel erstellst du unter aistudio.google.com/apikey.</p></div>
   <div class="box"><label style="margin:0">Version</label><div>Whisky Vault ${APP_VERSION}</div><div><button class="btn" id="clog">Änderungsprotokoll anzeigen</button></div></div>
   <div class="box"><label style="margin:0">Quellen</label><p class="sm muted" style="margin:0">Produktdaten und Bilder: Open Food Facts, UPCitemdb und Wikidata (nicht jede Flasche ist vorhanden). Preise: Open Prices (Community-Meldungen) und Vergleichslinks zu Preisportalen.</p></div>
   <div class="box"><button class="btn danger" id="wipe">Alle meine Whisky-Daten löschen</button></div></div>`;
