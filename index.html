@@ -1105,7 +1105,7 @@ function openBottle(id,pre,opts){
   d.addEventListener('click',async e=>{
     const a=e.target.closest('[data-a]')?.dataset.a;if(!a)return;
     if(a==='search')search();
-    if(a==='aiclass'){const q=f('q').value.trim()||f('name').value.trim();if(!q){f('q').focus();return}aiSuggest($('[data-r]',d),q,pick)}
+    if(a==='aiclass'){const q0=f('q').value.trim(),nm=f('name').value.trim(),q=(/^\d{8,14}$/.test(q0)?nm:q0)||nm||q0;if(!q){f('q').focus();return}aiSuggest($('[data-r]',d),q,pick,{distillery:f('distillery').value.trim(),barcode:f('barcode').value.trim()||(/^\d{8,14}$/.test(q0)?q0:''),age:num(f('age')?.value),abv:num(f('abv')?.value),volume:num(f('volume')?.value),region:f('region')?.value.trim(),cask:f('cask')?.value.trim(),bottler:f('bottler')?.value.trim(),image:img})}
     if(a==='aiphoto')$('[data-aifile]',d).click();
     if(a==='aireceipt')$('[data-aireceipt]',d).click();
     if(a==='scan'){const c=await scanBarcode();if(c){const own=isNew&&ownedBottle(c);if(own){const v=await askDup(own,'scan');if(v==='plus'){const n=qty(own)+1;put('bottles',{...own,count:n});toast('Anzahl erhöht: '+own.name+' ×'+n);d.close();return}if(v==='open'){d.close();openBottle(own.id);return}if(v!=='new')return}f('q').value=c;search()}}
@@ -1126,8 +1126,11 @@ function openBottle(id,pre,opts){
 }
 
 /* ============ Version und Änderungsprotokoll ============ */
-const APP_VERSION='1.16.0';
+const APP_VERSION='1.16.1';
 const CHANGELOG=[
+  {v:'1.16.1',d:'2026-12-10',t:[
+    'KI-Einordnen genauer: Die KI bekommt jetzt Brennerei, Barcode, Alkohol, Inhalt, Region, Fass und das Flaschenbild mit. Sie bleibt bei der bekannten Brennerei und rät das Alter nicht mehr, wenn es nicht erkennbar ist.',
+  ]},
   {v:'1.16.0',d:'2026-12-10',t:[
     'KI prüft Vorschläge: Beim Einordnen und Erkennen vergleicht die App Alkohol, Inhalt und Alter mit der gemeinsamen Datenbank und markiert Abweichungen (⚠) oder Übereinstimmungen (✓).',
     'Neu beim Erfassen einer Flasche: «Beleg lesen». Foto vom Kassenzettel oder Shop-Screenshot füllt Preis, Kaufdatum, Händler und Anzahl aus.',
@@ -1468,8 +1471,15 @@ async function aiWhiskies({files=[],text=''}){
   return aiVerify(aiItems(await aiCall(content)));
 }
 /* Einen Namen einordnen: bis zu drei plausible Abfüllungen */
-async function aiClassify(name){
-  const res=await aiCall([{text:`Ordne diesen Whisky ein: «${name.slice(0,200)}». Nenne bis zu drei plausible Abfüllungen, die wahrscheinlichste zuerst. Setze nur Angaben, die du für genau diese Abfüllung sicher weisst.`}]);
+async function aiClassify(name,ctx={}){
+  const known=[ctx.distillery&&'Brennerei/Marke: '+ctx.distillery,ctx.age&&'Alter: '+ctx.age+' Jahre',ctx.abv&&'Alkohol: '+ctx.abv+' %',ctx.volume&&'Inhalt: '+ctx.volume+' ml',ctx.region&&'Region: '+ctx.region,ctx.cask&&'Fass: '+ctx.cask,ctx.bottler&&'Abfüller: '+ctx.bottler,ctx.barcode&&'Barcode: '+ctx.barcode].filter(Boolean);
+  const parts=[];
+  if(/^data:image\//.test(ctx.image||''))parts.push({inlineData:{mimeType:ctx.image.slice(5,ctx.image.indexOf(';')),data:ctx.image.split(',')[1]}});
+  parts.push({text:`Ordne diesen Whisky ein: «${name.slice(0,200)}».\n`
+    +(known.length?`Bereits bekannte Angaben (aus einer Online-Datenbank, können allgemein oder ungenau sein):\n${known.join('\n')}\n`:'')
+    +(parts.length?'Das Bild zeigt die Flasche oder das Etikett: lies Name, Alter und Abfüllung davon ab.\n':'')
+    +`Regeln:\n- Der Name kann nur eine allgemeine Beschreibung sein (z. B. «Speyside single malt Scotch whisky»). Verlass dich dann auf Brennerei, Bild, Alkohol und Inhalt.\n- Ist eine Brennerei bekannt, nenne nur Abfüllungen dieser Brennerei. Wechsle nie zu einer anderen Brennerei.\n- Der Barcode ist nur ein Hinweis. Rate kein Produkt allein aus der Nummer.\n- Nenne bis zu drei plausible Abfüllungen, die wahrscheinlichste zuerst. Ist das Alter nicht erkennbar, lass age leer und schreibe in note «Alter nicht erkennbar» statt eine Altersstufe zu raten.\n- Setze nur Angaben, die du für genau diese Abfüllung sicher weisst.`});
+  const res=await aiCall(parts);
   return aiVerify(aiItems(res).slice(0,3));
 }
 const AI_RECEIPT_SYSTEM=`Du liest Kassenzettel, Rechnungen, Bestellbestätigungen und Shop-Screenshots für eine Whisky-Sammel-App (Deutsch, Schweiz).
@@ -1499,10 +1509,10 @@ function renderPickItems(el,items,onPick,extra=''){
   $$('.res[data-i]',el).forEach(b=>b.onclick=()=>onPick(items[b.dataset.i]));
 }
 const AI_HINT='<p class="sm muted" style="margin:6px 0 0">KI-Vorschläge können falsch sein. Bitte kurz prüfen.</p>';
-async function aiSuggest(el,q,onPick){
+async function aiSuggest(el,q,onPick,ctx={}){
   el.innerHTML='<p class="muted sm">KI überlegt …</p>';
   try{
-    const items=await aiClassify(q);
+    const items=await aiClassify(q,ctx);
     if(!items.length){el.innerHTML='<div class="note"><b>Die KI konnte nichts einordnen.</b> Trage die Daten von Hand ein.</div>';return}
     renderPickItems(el,items,onPick,AI_HINT);
   }catch(e){el.innerHTML=`<div class="note bad"><b>KI-Anfrage fehlgeschlagen.</b> ${esc(e.message)}</div>`}
@@ -1905,7 +1915,7 @@ function openWish(id){
   d.addEventListener('click',async e=>{
     const a=e.target.closest('[data-a]')?.dataset.a;if(!a)return;
     if(a==='search')search();
-    if(a==='aiclass'){const q=f('q').value.trim()||f('name').value.trim();if(!q){f('q').focus();return}aiSuggest($('[data-r]',d),q,pick)}
+    if(a==='aiclass'){const q0=f('q').value.trim(),nm=f('name').value.trim(),q=(/^\d{8,14}$/.test(q0)?nm:q0)||nm||q0;if(!q){f('q').focus();return}aiSuggest($('[data-r]',d),q,pick,{distillery:f('distillery').value.trim(),barcode:f('barcode').value.trim()||(/^\d{8,14}$/.test(q0)?q0:''),age:num(f('age')?.value),abv:num(f('abv')?.value),volume:num(f('volume')?.value),region:f('region')?.value.trim(),cask:f('cask')?.value.trim(),bottler:f('bottler')?.value.trim(),image:img})}
     if(a==='aiphoto')$('[data-aifile]',d).click();
     if(a==='scan'){const c=await scanBarcode();if(c){f('q').value=c;search()}}
     if(a==='del'&&confirm('Diesen Wunsch löschen?')){del('wishlist',w.id);d.close()}
