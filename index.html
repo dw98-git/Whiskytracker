@@ -298,7 +298,7 @@ const fail=e=>{console.error(e);toast('Speichern fehlgeschlagen: '+(e.code||e.me
 const blankD=()=>({bottles:[],sessions:[],tastings:[],wishlist:[],settings:{currency:'CHF'}});
 const blankFR=()=>({friends:[],incoming:[],outgoing:[],invitesIn:[],invitesOut:[],activity:{},profiles:{}});
 let AI_SYNC=false,ME=null,PROFILE=null,D=blankD(),FR=blankFR(),LEGACY=null,unsubs=[],PENDING_NAME=null;
-let UI={tab:'sammlung',collView:'liste',layout:(()=>{try{return localStorage.getItem('wv-layout')==='liste'?'liste':'karten'}catch{return 'karten'}})(),sort:'name',filter:'alle',q:'',sessionId:null,kaufMode:'kauf',loading:true,friend:null,authMode:'login'};
+let UI={tab:'sammlung',collView:'liste',layout:(()=>{try{return localStorage.getItem('wv-layout')==='liste'?'liste':'karten'}catch{return 'karten'}})(),sort:'name',filter:'alle',q:'',sessionId:null,kaufMode:'kauf',tOrder:(()=>{try{return localStorage.getItem('wv-tord')==='rang'?'rang':'reihe'}catch{return 'reihe'}})(),loading:true,friend:null,authMode:'login'};
 let raf;const sched=()=>{cancelAnimationFrame(raf);raf=requestAnimationFrame(render)};
 
 /* ============ Datenzugriff (Firestore) ============ */
@@ -1038,8 +1038,11 @@ function openBottle(id,pre,opts){
 }
 
 /* ============ Version und Änderungsprotokoll ============ */
-const APP_VERSION='1.15.1';
+const APP_VERSION='1.15.2';
 const CHANGELOG=[
+  {v:'1.15.2',d:'2026-12-10',t:[
+    'Degustation: Die Whiskys bleiben jetzt in der Reihenfolge, in der du sie hinzugefügt hast, auch nach dem Bewerten. Mit «Rangliste» siehst du sie wie bisher nach Punkten sortiert.',
+  ]},
   {v:'1.15.1',d:'2026-12-10',t:[
     'KI-Assistent: Auch die neuen Google-Schlüssel, die mit «AQ.» beginnen, werden akzeptiert.',
   ]},
@@ -1607,14 +1610,16 @@ function rTast(v){
   let html=`<h2 class="ptitle">Degustationen</h2>${inviteBanners()}<div class="tools"><select id="ses" ${ses.length?'':'disabled'} style="flex:1 1 200px">${ses.map(s=>`<option value="${s.id}" ${s.id===UI.sessionId?'selected':''}>${esc(s.name)} – ${fmtDate(s.date)}</option>`).join('')||'<option>Noch keine Degustation</option>'}</select><button class="btn pri" id="newses">+ Neue Degustation</button>${cur?'<button class="btn ghost danger" id="delses">Löschen</button>':''}</div><div class="tools" style="margin-top:-8px">${cur?'<button class="btn" id="sheet">Whiskys erfassen</button><button class="btn" id="share">Teilen</button>':''}<button class="btn" id="join">Beitreten</button></div>${cur?.groupId?`<p class="muted sm" style="margin:-8px 0 16px">${cur.host?'Du teilst diese Degustation.':'Gemeinsam mit '+esc(cur.hostName||'einem Freund')+'.'}</p>`:''}`;
   if(!cur){v.innerHTML=html+'<div class="empty"><b>Starte eine Degustation</b>Lege einen Abend an, such die Whiskys per Name oder Barcode und bewerte jeden. Am Ende siehst du, was dir geschmeckt hat.</div>';bindSes();return}
   html+=`<div class="box" style="margin-bottom:16px"><label style="margin:0">Whisky zur Degustation hinzufügen</label><div class="row"><input id="tq" placeholder="Name oder Barcode (Sammlung, Datenbank, online)"><button class="btn" id="tgo">Suchen</button><button class="btn" id="tscan" title="Barcode scannen">Scannen</button><button class="btn" id="tcoll">Aus Sammlung</button></div><div class="results" id="tres"></div></div>`;
-  const ts=D.tastings.filter(t=>t.sessionId===cur.id).sort((a,b)=>(b.score??-1)-(a.score??-1)||a.created-b.created);
+  const rang=UI.tOrder==='rang',byOrder=(a,b)=>(a.created||0)-(b.created||0)||String(a.id).localeCompare(String(b.id));
+  const ts=D.tastings.filter(t=>t.sessionId===cur.id).sort(rang?(a,b)=>(b.score??-1)-(a.score??-1)||byOrder(a,b):byOrder);
   if(!ts.length)html+='<div class="empty"><b>Noch nichts im Glas</b>Such oben deinen ersten Whisky.</div>';
   else{
-    const best=ts.find(t=>t.score!=null);
-    html+=`<p class="muted sm lead">${ts.length} Whisky${ts.length>1?'s':''}${best?` · Favorit: <b>${esc(best.whisky.name)}</b> (${best.score})`:''}</p><div class="rows">${ts.map((t,i)=>tastingItem(t,t.score!=null?i+1:'')).join('')}</div>`;
+    const fav=ts.filter(t=>t.score!=null).sort((a,b)=>b.score-a.score)[0];
+    html+=`<p class="muted sm lead">${ts.length} Whisky${ts.length>1?'s':''}${fav?` · Favorit: <b>${esc(fav.whisky.name)}</b> (${fav.score})`:''}</p>${ts.length>1?`<div class="seg" style="margin-bottom:12px"><button class="btn ${rang?'':'on'}" data-to="reihe">In Reihenfolge</button><button class="btn ${rang?'on':''}" data-to="rang">Rangliste</button></div>`:''}<div class="rows">${ts.map((t,i)=>tastingItem(t,rang?(t.score!=null?i+1:''):i+1)).join('')}</div>`;
   }
   v.innerHTML=html;bindSes();
   $$('.item',v).forEach(it=>it.onclick=()=>openTasting(it.dataset.id));
+  $$('[data-to]',v).forEach(b=>b.onclick=()=>{UI.tOrder=b.dataset.to;try{localStorage.setItem('wv-tord',UI.tOrder)}catch{}render()});
   const go=async(q)=>{q=q.trim();if(!q)return;await tastingSearch(q,$('#tres'))};
   $('#tgo').onclick=()=>go($('#tq').value);
   $('#tcoll').onclick=()=>tastingSearch('',$('#tres'));
