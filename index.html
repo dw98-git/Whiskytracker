@@ -363,7 +363,7 @@ async function ensureProfile(){
 function startListeners(){
   const u=ME.uid,L=(q,fn)=>unsubs.push(onSnapshot(q,fn,e=>{console.error(e);toast('Sync-Fehler: '+(e.code||e.message))}));
   L(doc(db,'profiles',u),s=>{PROFILE=s.data()||null;sched()});
-  L(doc(db,'users',u),s=>{const a=s.data()?.ai;AI_SYNC=!!(a&&/^AIza[\w-]{20,}$/.test(a.key||''));if(AI_SYNC)AI.adopt(a.key,a.model);D.settings={currency:'CHF',...(s.data()?.settings||{})};LOADED.u=true;sched()});
+  L(doc(db,'users',u),s=>{const a=s.data()?.ai;AI_SYNC=!!(a&&AI_KEY_RE.test(a.key||''));if(AI_SYNC)AI.adopt(a.key,a.model);D.settings={currency:'CHF',...(s.data()?.settings||{})};LOADED.u=true;sched()});
   L(collection(db,'users',u,'bottles'),s=>{D.bottles=s.docs.map(d=>d.data());UI.loading=false;sched()});
   L(collection(db,'users',u,'sessions'),s=>{D.sessions=s.docs.map(d=>d.data());LOADED.s=true;watchGroups();sched()});
   L(collection(db,'users',u,'tastings'),s=>{D.tastings=s.docs.map(d=>d.data());LOADED.t=true;sched()});
@@ -1038,8 +1038,11 @@ function openBottle(id,pre,opts){
 }
 
 /* ============ Version und Änderungsprotokoll ============ */
-const APP_VERSION='1.15.0';
+const APP_VERSION='1.15.1';
 const CHANGELOG=[
+  {v:'1.15.1',d:'2026-12-10',t:[
+    'KI-Assistent: Auch die neuen Google-Schlüssel, die mit «AQ.» beginnen, werden akzeptiert.',
+  ]},
   {v:'1.15.0',d:'2026-12-10',t:[
     'KI-Schlüssel auf allen Geräten: Unter Konto → KI-Assistent kannst du den Schlüssel optional in deinem Konto speichern. Er wird dann auf jedem Gerät nach der Anmeldung übernommen und beim Abmelden vom Gerät entfernt.',
   ]},
@@ -1278,9 +1281,10 @@ async function enrichTastings(list){
   toast('Daten ergänzt');
 }
 /* ============ KI-Assistent (optional, eigener API-Key, nur auf diesem Gerät gespeichert) ============ */
+const AI_KEY_RE=/^(AIza[\w-]{20,}|AQ\.[\w.-]{20,})$/; // Google-Schlüssel: klassisch «AIza…», neu auch «AQ.…»
 const AI_MODELS=[['gemini-3.8-flash','Gemini 3.8 Flash (empfohlen)'],['gemini-3.5-flash-lite','Gemini 3.5 Flash-Lite (schnell, günstig)'],['gemini-4-carbon','Gemini 4 Carbon (am genauesten)']];
 const AI={
-  key:()=>{try{const k=localStorage.getItem('wv-ai-key')||'';return /^AIza[\w-]{20,}$/.test(k)?k:''}catch{return ''}},
+  key:()=>{try{const k=localStorage.getItem('wv-ai-key')||'';return AI_KEY_RE.test(k)?k:''}catch{return ''}},
   model:()=>{try{const m=localStorage.getItem('wv-ai-model');return AI_MODELS.some(x=>x[0]===m)?m:'gemini-3.8-flash'}catch{return 'gemini-3.8-flash'}},
   on:()=>!!AI.key(),
   save(k,m){try{if(k)localStorage.setItem('wv-ai-key',k);localStorage.setItem('wv-ai-model',m)}catch{}},
@@ -1945,7 +1949,7 @@ function rAccount(v){
     ${D.settings.catalog===true?`<div class="row wrap"><button class="btn" id="catall">Alle meine Barcodes jetzt beitragen (${D.bottles.filter(b=>/^\d{8,14}$/.test(String(b.barcode||'').replace(/\D/g,''))).length})</button><span class="sm muted" id="catst"></span></div>`:''}</div>
   <div class="box"><label style="margin:0">KI-Assistent (optional)</label>
     <p class="sm muted" style="margin:0">Mit einem eigenen, kostenlosen API-Key von Google Gemini erkennt die App Whiskys aus Fotos und Listen, ordnet Namen ein und fügt Whiskys zur Degustation hinzu. Ohne Schlüssel funktioniert alles wie bisher.</p>
-    <div><label>API-Key</label><input id="aikey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${AI.on()?'gespeichert, zum Ändern neu eingeben':'AIza…'}"></div>
+    <div><label>API-Key</label><input id="aikey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${AI.on()?'gespeichert, zum Ändern neu eingeben':'AIza… oder AQ.…'}"></div>
     <div><label>Modell</label><select id="aimodel">${AI_MODELS.map(([id,t])=>`<option value="${id}" ${id===AI.model()?'selected':''}>${t}</option>`).join('')}</select></div>
     <label class="chk"><input type="checkbox" id="aisync" ${AI_SYNC?'checked':''}> Auf allen meinen Geräten verwenden (im Konto speichern)</label>
     <div class="row wrap"><button class="btn pri" id="aisave">Speichern</button><button class="btn" id="aitest" ${AI.on()?'':'disabled'}>Testen</button>${AI.on()?'<button class="btn ghost danger" id="aiclear">Schlüssel entfernen</button>':''}<span class="sm muted" id="aist">${AI.on()?'Aktiv':''}</span></div>
@@ -1958,7 +1962,7 @@ function rAccount(v){
   $('#catopt').onchange=async e=>{D.settings.catalog=e.target.checked;saveSettings();render();if(e.target.checked){const n=await contributeAll();if(n)toast(`Danke! ${n} Flasche${n>1?'n':''} beigetragen.`)}};
   $('#catall')?.addEventListener('click',async e=>{e.target.disabled=true;CATSEEN.clear();const n=await contributeAll();$('#catst').textContent=n?`${n} neu beigetragen`:'Alles ist schon in der Datenbank.';e.target.disabled=false});
   const aist=(t,bad)=>{const s=$('#aist');s.className='sm '+(bad?'err':'ok');s.textContent=t};
-  $('#aisave').onclick=()=>{const k=$('#aikey').value.trim();if(k&&!/^AIza[\w-]{20,}$/.test(k)){aist('Das sieht nicht wie ein Google-Schlüssel aus (AIza…).',true);return}AI.save(k,$('#aimodel').value);$('#aikey').value='';const sy=$('#aisync').checked;
+  $('#aisave').onclick=()=>{const k=$('#aikey').value.trim();if(k&&!AI_KEY_RE.test(k)){aist('Das sieht nicht wie ein Google-Schlüssel aus (AIza… oder AQ.…).',true);return}AI.save(k,$('#aimodel').value);$('#aikey').value='';const sy=$('#aisync').checked;
     if(sy&&!AI.on()){aist('Gib zuerst einen Schlüssel ein.',true);return}
     (sy?AI.push():AI_SYNC?AI.unsync():Promise.resolve()).then(()=>{toast(sy?'KI-Schlüssel im Konto gespeichert':k?'KI-Schlüssel gespeichert':'Modell gespeichert');render()}).catch(err=>{fail(err);aist('Im Konto speichern hat nicht geklappt. Der Schlüssel gilt nur auf diesem Gerät.',true)})};
   $('#aitest').onclick=async e=>{const b=e.target;b.disabled=true;aist('Teste …');try{AI.save('',$('#aimodel').value);await aiCall([{text:'Antworte mit ok=true.'}],{schema:{type:'OBJECT',properties:{ok:{type:'BOOLEAN'}},required:['ok']},max:512});aist('Funktioniert mit '+AI_MODELS.find(x=>x[0]===AI.model())[1]+'.')}catch(err){aist(err.message,true)}b.disabled=false};
