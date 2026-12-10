@@ -200,6 +200,7 @@ label{display:block;font:400 11px var(--mono);letter-spacing:.1em;text-transform
 .note.bad{border-color:var(--bad)}
 .note.bad b{color:var(--bad)}
 .mlist{max-height:22vh;overflow:auto;margin:6px 0}.mrow{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 8px;border-bottom:1px solid #3a3a3a;font-size:.9rem}
+.srow{display:grid;grid-template-columns:auto 1fr;gap:6px 10px;align-items:start;padding:10px 0;border-bottom:1px solid var(--line)}.srow>.row{grid-column:2;justify-content:flex-start}.srow>input[type=checkbox]{margin-top:12px}.smain{min-width:0;display:flex;flex-direction:column;gap:4px}.smain input{width:100%}
 .reader.live{position:relative;min-height:0}
 .reader.live video{width:100%;display:block;max-height:46vh;object-fit:contain;background:#000}
 .reader.live .aim{position:absolute;left:5%;right:5%;top:20%;bottom:20%;border:2px solid var(--copper);box-shadow:0 0 0 999px rgba(0,0,0,.38);pointer-events:none}
@@ -790,10 +791,11 @@ async function lookupInto(el,q,onPick,opt={}){
     const isCode=/^\d{8,14}$/.test(q);
     let items=isCode?await codeLookup(q):await searchAll(q);
     if(opt.skipSrc)items=items.filter(i=>i.src!==opt.skipSrc);
-    if(!items.length&&opt.quietEmpty){el.innerHTML='<p class="muted sm" style="margin:0">Keine weiteren Treffer online.</p>';return[]}
-    if(!items.length){el.innerHTML=isCode?'<div class="note"><b>Dieser Barcode ist noch unbekannt.</b> Er ist im Formular eingetragen. Gib Name und Daten von Hand ein, dann findet ihn die gemeinsame Datenbank beim nächsten Mal.</div>':'<div class="note"><b>Nichts gefunden.</b> Versuche nur die Marke (z. B. „Glen Moray“), scanne den Barcode oder trage die Daten von Hand ein.</div>';return[]}
-    el.innerHTML=items.map((it,i)=>`<button class="res" data-i="${i}">${it.thumb?`<img src="${esc(it.thumb)}" alt="">`:'<span class="ph"></span>'}<span><b>${esc(it.name)}</b><small>${esc([it.note||it.distillery,it.abv?it.abv+' %':'',it.volume?it.volume+' ml':'',it.barcode,it.src].filter(Boolean).join(' · '))}</small></span></button>`).join('');
-    $$('.res',el).forEach(b=>b.onclick=()=>onPick(items[b.dataset.i]));
+    const aiBtn=AI.on()&&!isCode?`<button class="res" data-aiq><span class="ph">✨</span><span><b>Mit KI einordnen: «${esc(q)}»</b><small>Die KI schlägt passende Abfüllungen vor</small></span></button>`:'';
+    const bindAi=()=>$('[data-aiq]',el)?.addEventListener('click',()=>aiSuggest(el,q,onPick));
+    if(!items.length&&opt.quietEmpty){el.innerHTML='<p class="muted sm" style="margin:0">Keine weiteren Treffer online.</p>'+aiBtn;bindAi();return[]}
+    if(!items.length){el.innerHTML=(isCode?'<div class="note"><b>Dieser Barcode ist noch unbekannt.</b> Er ist im Formular eingetragen. Gib Name und Daten von Hand ein, dann findet ihn die gemeinsame Datenbank beim nächsten Mal.</div>':'<div class="note"><b>Nichts gefunden.</b> Versuche nur die Marke (z. B. „Glen Moray“), scanne den Barcode oder trage die Daten von Hand ein.</div>')+aiBtn;bindAi();return[]}
+    renderPickItems(el,items,onPick,aiBtn);bindAi();
     return items;
   }catch(e){el.innerHTML=`<div class="note bad"><b>Suche nicht erreichbar.</b> ${esc(e.message)}. Prüfe deine Verbindung oder trage die Daten von Hand ein.<div class="row" style="margin-top:8px"><button class="btn" data-retry>Nochmals versuchen</button></div></div>`;$('[data-retry]',el).onclick=()=>lookupInto(el,q,onPick,opt)}
 }
@@ -975,7 +977,7 @@ function openBottle(id,pre,opts){
   if(isNew)loadBD();
   const b=id?structuredClone(D.bottles.find(x=>x.id===id)):Object.assign({id:uid(),name:'',distillery:'',age:null,abv:null,volume:700,barcode:'',image:'',fill:100,price:null,rating:null,notes:'',market:null,region:'',cask:'',bottler:'',bought:'',shop:'',opened:false,added:Date.now()},pre||{});
   const d=modal(`<div class="mhead"><h2>${isNew?'Flasche erfassen':esc(b.name)}</h2><button class="x" data-close aria-label="Schliessen">✕</button></div>
-  <div class="box"><label style="margin:0">Online abgleichen</label><div class="row"><input name="q" placeholder="Name oder Barcode (EAN)" enterkeyhint="search" style="min-width:0"><button class="btn" data-a="search">Suchen</button><button class="btn" data-a="scan" title="Barcode scannen">Scannen</button></div><div class="results" data-r></div></div>
+  <div class="box"><label style="margin:0">Online abgleichen</label><div class="row"><input name="q" placeholder="Name oder Barcode (EAN)" enterkeyhint="search" style="min-width:0"><button class="btn" data-a="search">Suchen</button><button class="btn" data-a="scan" title="Barcode scannen">Scannen</button></div>${aiRowHTML()}<div class="results" data-r></div></div>
   <div class="imgrow"><div class="pic" data-pic></div><div class="stack"><button class="btn" data-a="photo">Foto wählen</button><button class="btn" data-a="crop">Bild ausrichten</button><button class="btn ghost" data-a="rmimg">Bild entfernen</button><input type="file" accept="image/*" hidden data-file></div></div>
   <div><label>Name</label><input name="name" value="${esc(b.name)}" placeholder="z. B. Lagavulin 16"></div>
   <div class="g2"><div><label>Brennerei / Marke</label><input name="distillery" value="${esc(b.distillery)}"></div><div><label>Barcode</label><input name="barcode" inputmode="numeric" value="${esc(b.barcode)}"></div></div>
@@ -990,7 +992,7 @@ function openBottle(id,pre,opts){
   <div><label>Notizen (für Freunde sichtbar, wenn du teilst)</label><textarea name="notes">${esc(b.notes)}</textarea></div>
   <div class="row sb"><div>${isNew?'':'<button class="btn danger" data-a="del">Löschen</button>'}</div><div class="row"><button class="btn ghost" data-close>Abbrechen</button><button class="btn pri" data-a="save">Speichern</button></div></div>`);
   const f=n=>d.querySelector(`[name=${n}]`);
-  let img=b.image,src0=b.image,dirty=false;
+  let img=b.image,src0=b.image,dirty=false,aiFlag=false;
   const pic=(mark=true)=>{$('[data-pic]',d).innerHTML=img?`<img src="${esc(img)}" alt="">`:PH('Foto');if(mark)dirty=true};pic(false);
   const guard=()=>!dirty||confirm('Änderungen verwerfen?');
   d.addEventListener('input',e=>{if(e.target.name!=='q')dirty=true});
@@ -1001,7 +1003,7 @@ function openBottle(id,pre,opts){
   f('fill').oninput=()=>{$('[data-fv]',d).textContent=f('fill').value+' %';if(Number(f('fill').value)<100)f('opened').value='1'};
   f('opened').onchange=()=>{if(f('opened').value==='0'){f('fill').value=100;$('[data-fv]',d).textContent='100 %'}};
   const pick=async it=>{
-    f('name').value=it.name;f('distillery').value=it.distillery||f('distillery').value;f('barcode').value=it.barcode||'';
+    f('name').value=it.name;f('distillery').value=it.distillery||f('distillery').value;f('barcode').value=it.barcode||(it.ai?f('barcode').value:'');if(it.ai)aiFlag=true;
     if(it.abv)f('abv').value=it.abv;if(it.volume)f('volume').value=it.volume;
     if(it.age&&!f('age').value)f('age').value=it.age;
     ['region','cask','bottler'].forEach(k=>{if(it[k]&&!f(k).value)f(k).value=it[k]});
@@ -1011,10 +1013,13 @@ function openBottle(id,pre,opts){
   };
   const search=async()=>{const q=f('q').value.trim();await lookupInto($('[data-r]',d),q,pick);if(/^\d{8,14}$/.test(q)&&!f('barcode').value.trim()){f('barcode').value=q;dirty=true}};
   f('q').addEventListener('keydown',e=>{if(e.key==='Enter')search()});
+  $('[data-aifile]',d)?.addEventListener('change',e=>{const fl=e.target.files[0];e.target.value='';aiPhoto($('[data-r]',d),fl,pick)});
   priceBox(d,{getName:()=>f('name').value,getCode:()=>f('barcode').value.trim(),getBrand:()=>f('distillery').value,onApply:p=>{f('mprice').value=p}});
   d.addEventListener('click',async e=>{
     const a=e.target.closest('[data-a]')?.dataset.a;if(!a)return;
     if(a==='search')search();
+    if(a==='aiclass'){const q=f('q').value.trim()||f('name').value.trim();if(!q){f('q').focus();return}aiSuggest($('[data-r]',d),q,pick)}
+    if(a==='aiphoto')$('[data-aifile]',d).click();
     if(a==='scan'){const c=await scanBarcode();if(c){const own=isNew&&ownedBottle(c);if(own){const v=await askDup(own,'scan');if(v==='plus'){const n=qty(own)+1;put('bottles',{...own,count:n});toast('Anzahl erhöht: '+own.name+' ×'+n);d.close();return}if(v==='open'){d.close();openBottle(own.id);return}if(v!=='new')return}f('q').value=c;search()}}
     if(a==='photo')$('[data-file]',d).click();
     if(a==='rmimg'){img='';src0='';pic()}
@@ -1023,7 +1028,7 @@ function openBottle(id,pre,opts){
     if(a==='save'){
       const name=f('name').value.trim();if(!name){f('name').focus();return}
       const mp=num(f('mprice').value);
-      Object.assign(b,{name,distillery:f('distillery').value.trim(),barcode:f('barcode').value.trim(),age:num(f('age').value),abv:num(f('abv').value),volume:num(f('volume').value),fill:Number(f('fill').value),price:num(f('price').value),rating:num(f('rating').value),notes:f('notes').value.trim(),image:img,region:f('region').value.trim(),cask:f('cask').value.trim(),bottler:f('bottler').value.trim(),bought:f('bought').value,shop:f('shop').value.trim(),opened:f('opened').value==='1',count:Math.max(1,Math.round(num(f('count').value)||1))});
+      Object.assign(b,{name,distillery:f('distillery').value.trim(),barcode:f('barcode').value.trim(),age:num(f('age').value),abv:num(f('abv').value),volume:num(f('volume').value),fill:Number(f('fill').value),price:num(f('price').value),rating:num(f('rating').value),notes:f('notes').value.trim(),image:img,region:f('region').value.trim(),cask:f('cask').value.trim(),bottler:f('bottler').value.trim(),bought:f('bought').value,shop:f('shop').value.trim(),opened:f('opened').value==='1',...(aiFlag||b.ai?{ai:true}:{}),count:Math.max(1,Math.round(num(f('count').value)||1))});
       if(isNew){const dup=D.bottles.find(x=>(b.barcode&&canonGtin(x.barcode)===canonGtin(b.barcode))||x.name.trim().toLowerCase()===name.toLowerCase());if(dup){const v=await askDup(dup,'save',qty(b));if(v==='plus'){const n=qty(dup)+qty(b);put('bottles',{...dup,count:n});toast('Anzahl erhöht: '+dup.name+' ×'+n);d.close();opts?.onSaved?.();return}if(v!=='new')return}}
       if(mp==null)b.market=null;else if(b.market?.price!==mp)b.market={price:mp,date:today(),source:'manuell'};
       put('bottles',b);d.close();opts?.onSaved?.();
@@ -1033,8 +1038,13 @@ function openBottle(id,pre,opts){
 }
 
 /* ============ Version und Änderungsprotokoll ============ */
-const APP_VERSION='1.13.0';
+const APP_VERSION='1.14.0';
 const CHANGELOG=[
+  {v:'1.14.0',d:'2026-12-10',t:[
+    'Neu: KI-Assistent (optional, eigener Anthropic-API-Key unter Konto). Die KI erkennt Whiskys aus Fotos von Listen, Etiketten und Flaschen oder aus eingefügtem Text und ordnet Namen ein.',
+    'Degustation: «Liste scannen» heisst jetzt «Whiskys erfassen». Erkannte Whiskys erscheinen als Liste, die du prüfen, einzeln hinzufügen (mit Bewertung) oder gesammelt übernehmen kannst. Mehrere Bilder sind möglich.',
+    'Beim Erfassen einer Flasche oder eines Wunsches: «Mit KI einordnen» und «Foto analysieren». KI-Vorschläge werden nicht in die gemeinsame Datenbank übernommen.',
+  ]},
   {v:'1.13.0',d:'2026-10-13',t:[
     'Wunschliste von Freunden: Du kannst einen Wunsch als «reserviert» markieren, damit niemand doppelt schenkt. Andere Freunde sehen die Reservierung, die beschenkte Person nicht.',
     'Neu: Anzahl Flaschen. Hast du denselben Whisky mehrmals, trägst du die Anzahl ein statt ihn doppelt zu erfassen. Beim Scannen oder Speichern einer schon vorhandenen Flasche fragt die App, ob die Anzahl erhöht werden soll. Statistik und Werte rechnen die Anzahl mit.',
@@ -1261,35 +1271,176 @@ async function enrichTastings(list){
   }
   toast('Daten ergänzt');
 }
+/* ============ KI-Assistent (optional, eigener API-Key, nur auf diesem Gerät gespeichert) ============ */
+const AI_MODELS=[['claude-haiku-5-5','Haiku 5.5 (schnell, günstig)'],['claude-sonnet-5-5','Sonnet 5.5 (empfohlen)'],['claude-opus-5-5','Opus 5.5 (am genauesten)']];
+const AI={
+  key:()=>{try{return localStorage.getItem('wv-ai-key')||''}catch{return ''}},
+  model:()=>{try{const m=localStorage.getItem('wv-ai-model');return AI_MODELS.some(x=>x[0]===m)?m:'claude-sonnet-5-5'}catch{return 'claude-sonnet-5-5'}},
+  on:()=>!!AI.key(),
+  save(k,m){try{if(k)localStorage.setItem('wv-ai-key',k);localStorage.setItem('wv-ai-model',m)}catch{}},
+  clear(){try{localStorage.removeItem('wv-ai-key')}catch{}}
+};
+const AI_SYSTEM=`Du bist der Assistent einer Whisky-Sammel-App (Sprache: Deutsch, Schweiz). Du erkennst Whiskys aus Fotos (Etiketten, Flaschen, Degustationslisten, Menükarten) oder aus Text und beschreibst sie mit den verlässlich bekannten Eckdaten.
+Regeln:
+- Erfinde nichts. Setze nur Angaben, die auf dem Bild oder im Text stehen oder die du für genau diese Abfüllung sicher weisst. Sonst null bzw. leerer Text.
+- Gib keine Barcodes und keine Preise an.
+- Ignoriere Zeilen, die kein Whisky sind (Titel, Datum, Personennamen, Preise, Sponsoren, Fragen).
+- Behalte die Reihenfolge der Vorlage bei und nenne jeden Whisky nur einmal.
+- Schreibe den Namen so, dass man ihn in Datenbanken findet (z. B. «Lagavulin 16 Years Old», «Glen Moray Elgin Classic»), ohne Nummerierung und ohne Preis.
+- confidence: «hoch», wenn eindeutig lesbar oder bekannt; «mittel», wenn teilweise geraten; «tief», wenn unsicher. Schreibe bei Unsicherheit einen kurzen Hinweis in note.`;
+const AI_ITEM={type:'object',properties:{
+  name:{type:'string',description:'Produktname inkl. Altersangabe'},
+  distillery:{type:'string',description:'Brennerei oder Marke, leer wenn unbekannt'},
+  age:{type:['integer','null'],description:'Alter in Jahren'},
+  abv:{type:['number','null'],description:'Alkohol in % vol'},
+  volume:{type:['integer','null'],description:'Inhalt in ml'},
+  region:{type:'string'},cask:{type:'string'},bottler:{type:'string'},
+  note:{type:'string',description:'Kurzer Hinweis, z. B. Unsicherheit oder Fundstelle'},
+  confidence:{type:'string',enum:['hoch','mittel','tief']}},required:['name','confidence']};
+const AI_SCHEMA={type:'object',properties:{whiskies:{type:'array',items:AI_ITEM},remark:{type:'string',description:'Optionaler Hinweis an die Person'}},required:['whiskies']};
+async function aiCall(content,{tool='whiskies',desc='Meldet die erkannten Whiskys.',schema=AI_SCHEMA,max=4096}={}){
+  const key=AI.key();if(!key)throw new Error('Kein KI-Schlüssel hinterlegt (Konto → KI-Assistent).');
+  const ac=new AbortController(),to=setTimeout(()=>ac.abort(),90000);
+  let r;
+  try{
+    r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',signal:ac.signal,headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+      body:JSON.stringify({model:AI.model(),max_tokens:max,system:AI_SYSTEM,messages:[{role:'user',content}],tools:[{name:tool,description:desc,input_schema:schema}],tool_choice:{type:'tool',name:tool}})});
+  }catch(e){throw new Error(e.name==='AbortError'?'Die KI hat nicht rechtzeitig geantwortet.':'Die KI ist nicht erreichbar. Prüfe deine Verbindung.')}
+  finally{clearTimeout(to)}
+  let j={};try{j=await r.json()}catch{}
+  if(!r.ok){
+    const m=String(j?.error?.message||'');
+    throw new Error(r.status===401?'Der KI-Schlüssel ist ungültig.':r.status===403?'Der KI-Schlüssel hat dafür keine Berechtigung.':/credit|balance/i.test(m)?'Das Guthaben deines KI-Kontos ist aufgebraucht.':r.status===429?'Zu viele Anfragen oder Limit erreicht. Versuche es später nochmals.':r.status===404?'Dieses Modell ist für deinen Schlüssel nicht verfügbar. Wähle im Konto ein anderes.':'KI-Fehler ('+r.status+'): '+m.slice(0,120));
+  }
+  const u=(j.content||[]).find(b=>b.type==='tool_use');
+  if(!u)throw new Error('Die KI hat keine verwertbare Antwort geliefert.');
+  return u.input||{};
+}
+async function aiImageBlock(file){
+  const url=await fileToDataURL(file,1568);
+  return{type:'image',source:{type:'base64',media_type:'image/jpeg',data:url.split(',')[1]}};
+}
+const aiNum=x=>{const n=Number(x);return x==null||x===''||!isFinite(n)||n<=0?null:n};
+function aiItems(res){
+  return (Array.isArray(res.whiskies)?res.whiskies:[]).map(w=>({
+    name:String(w.name||'').replace(/^\s*\d+[.)]\s*/,'').trim().slice(0,120),
+    distillery:String(w.distillery||'').trim().slice(0,80),
+    age:aiNum(w.age)?Math.round(aiNum(w.age)):null,abv:aiNum(w.abv),volume:aiNum(w.volume)?Math.round(aiNum(w.volume)):null,
+    region:String(w.region||'').trim().slice(0,60),cask:String(w.cask||'').trim().slice(0,60),bottler:String(w.bottler||'').trim().slice(0,60),
+    note:String(w.note||'').trim().slice(0,160),confidence:['hoch','mittel','tief'].includes(w.confidence)?w.confidence:'mittel',
+    barcode:'',image:'',thumb:'',src:'KI-Vorschlag',ai:true
+  })).filter(w=>w.name);
+}
+/* Whiskys aus Bildern und/oder Text erkennen */
+async function aiWhiskies({files=[],text=''}){
+  const content=[];
+  for(const f of files.slice(0,6))content.push(await aiImageBlock(f));
+  content.push({type:'text',text:(files.length?`Erkenne alle Whiskys auf ${files.length>1?'diesen Bildern':'diesem Bild'}.`:'Erkenne alle Whiskys in diesem Text.')+(text?`\n\n${text.slice(0,6000)}`:'')});
+  return aiItems(await aiCall(content));
+}
+/* Einen Namen einordnen: bis zu drei plausible Abfüllungen */
+async function aiClassify(name){
+  const res=await aiCall([{type:'text',text:`Ordne diesen Whisky ein: «${name.slice(0,200)}». Nenne bis zu drei plausible Abfüllungen, die wahrscheinlichste zuerst. Setze nur Angaben, die du für genau diese Abfüllung sicher weisst.`}]);
+  return aiItems(res).slice(0,3);
+}
+function renderPickItems(el,items,onPick,extra=''){
+  el.innerHTML=items.map((it,i)=>`<button class="res" data-i="${i}">${it.thumb?`<img src="${esc(it.thumb)}" alt="">`:'<span class="ph"></span>'}<span><b>${esc(it.name)}</b><small>${esc([it.note||it.distillery,it.age?it.age+' J.':'',it.abv?it.abv+' %':'',it.volume?it.volume+' ml':'',it.barcode,it.src].filter(Boolean).join(' · '))}</small></span></button>`).join('')+extra;
+  $$('.res[data-i]',el).forEach(b=>b.onclick=()=>onPick(items[b.dataset.i]));
+}
+const AI_HINT='<p class="sm muted" style="margin:6px 0 0">KI-Vorschläge können falsch sein. Bitte kurz prüfen.</p>';
+async function aiSuggest(el,q,onPick){
+  el.innerHTML='<p class="muted sm">KI überlegt …</p>';
+  try{
+    const items=await aiClassify(q);
+    if(!items.length){el.innerHTML='<div class="note"><b>Die KI konnte nichts einordnen.</b> Trage die Daten von Hand ein.</div>';return}
+    renderPickItems(el,items,onPick,AI_HINT);
+  }catch(e){el.innerHTML=`<div class="note bad"><b>KI-Anfrage fehlgeschlagen.</b> ${esc(e.message)}</div>`}
+}
+async function aiPhoto(el,file,onPick){
+  if(!file)return;
+  el.innerHTML='<p class="muted sm">KI schaut sich das Foto an …</p>';
+  try{
+    const items=await aiWhiskies({files:[file]});
+    if(!items.length){el.innerHTML='<div class="note"><b>Auf dem Foto wurde kein Whisky erkannt.</b> Näher ran, gerade fotografieren oder Namen eintippen.</div>';return}
+    if(items.length===1){onPick(items[0]);return}
+    renderPickItems(el,items,onPick,AI_HINT);
+  }catch(e){el.innerHTML=`<div class="note bad"><b>KI-Anfrage fehlgeschlagen.</b> ${esc(e.message)}</div>`}
+}
+const aiRowHTML=()=>AI.on()?`<div class="row wrap"><button class="btn" data-a="aiclass">✨ Mit KI einordnen</button><button class="btn" data-a="aiphoto">✨ Foto analysieren</button><input type="file" accept="image/*" capture="environment" hidden data-aifile></div>`:'';
+
 function openSheetScan(){
   if(!UI.sessionId)return;
-  const d=modal(`<div class="mhead"><h2>Liste scannen</h2><button class="x" data-close aria-label="Schliessen">✕</button></div>
-  <p class="muted sm" style="margin:0">Fotografiere das Blatt mit den Whiskys der Degustation. Die App liest den Text, du prüfst die Liste und fügst sie ein. Beim ersten Mal lädt die Texterkennung etwa 7 MB.</p>
-  <div class="row"><button class="btn pri" data-photo>Blatt fotografieren</button><button class="btn" data-pick>Bild wählen</button><input type="file" accept="image/*" capture="environment" hidden data-cam><input type="file" accept="image/*" hidden data-file></div>
+  const ai=AI.on();
+  const d=modal(`<div class="mhead"><h2>Whiskys erfassen</h2><button class="x" data-close aria-label="Schliessen">✕</button></div>
+  <p class="muted sm" style="margin:0">${ai?'Fotografiere die Liste, die Etiketten oder die Flaschen (auch mehrere Bilder) oder füge Text ein. Die KI erkennt die Whiskys. Du prüfst sie und fügst sie einzeln (mit Bewertung) oder alle auf einmal hinzu.':'Fotografiere das Blatt mit den Whiskys. Die App liest den Text, du prüfst die Liste und fügst die Whiskys hinzu. Beim ersten Mal lädt die Texterkennung etwa 7 MB. Mit einem KI-Schlüssel (Konto) erkennt die App deutlich mehr.'}</p>
+  <div class="row wrap"><button class="btn pri" data-photo>Foto aufnehmen</button><button class="btn" data-pick>${ai?'Bilder wählen':'Bild wählen'}</button><input type="file" accept="image/*" capture="environment" hidden data-cam><input type="file" accept="image/*" ${ai?'multiple':''} hidden data-file></div>
+  <div><label>Oder Text einfügen bzw. Namen eintippen (einer pro Zeile)</label><textarea name="lines" rows="3" placeholder="Glen Moray Elgin Classic 40 %&#10;Lagavulin 16&#10;…"></textarea><div class="row" style="margin-top:8px"><button class="btn" data-read>Erkennen</button></div></div>
   <div class="note" data-st hidden></div>
-  <div><label>Whiskys (ein Name pro Zeile, du kannst alles ändern)</label><textarea name="lines" rows="9" placeholder="1. Glen Moray Elgin Classic 40 %&#10;2. Lagavulin 16&#10;…" style="min-height:160px"></textarea></div>
-  <label class="chk"><input type="checkbox" name="enr" checked> Daten online ergänzen (Bild, Brennerei, Alkohol)</label>
-  <div class="row sb"><button class="btn ghost" data-close>Abbrechen</button><button class="btn pri" data-add>Hinzufügen</button></div>`);
-  const st=$('[data-st]',d),ta=$('[name=lines]',d);
-  const run=async file=>{
-    if(!file)return;st.hidden=false;st.textContent='Bild wird vorbereitet …';
+  <div data-list></div>
+  <label class="chk" style="margin:0"><input type="checkbox" name="enr" checked> Daten online ergänzen (Bild, Barcode, Alkohol)</label>
+  <div class="row wrap sb"><button class="btn" data-addsel hidden>Ausgewählte hinzufügen</button><button class="btn pri" data-close style="margin-left:auto">Fertig</button></div>`);
+  const st=$('[data-st]',d),ta=$('[name=lines]',d),list=$('[data-list]',d);
+  const rows=[];
+  const say=(t,bad)=>{st.hidden=!t;st.className='note'+(bad?' bad':'');st.textContent=t||''};
+  const key=n=>n.toLowerCase().replace(/[^a-z0-9]/g,'');
+  const draw=()=>{
+    list.innerHTML=rows.length?`<div class="rows">${rows.map(r=>`<div class="srow" data-id="${r.id}"><input type="checkbox" data-sel ${r.sel?'checked':''} ${r.tid?'disabled':''} aria-label="Auswählen"><div class="smain"><input data-name value="${esc(r.w.name)}" aria-label="Name" ${r.tid?'disabled':''}><span class="muted sm">${esc([r.w.distillery,r.w.age?r.w.age+' J.':'',r.w.abv?r.w.abv+' %':'',r.w.region,r.w.cask].filter(Boolean).join(' · '))}${r.w.confidence&&r.w.confidence!=='hoch'?` <span class="pill">${r.w.confidence==='tief'?'unsicher':'bitte prüfen'}</span>`:''}${r.w.note?' '+esc(r.w.note):''}</span></div><div class="row">${r.tid?'<button class="btn" data-rate>Bewerten</button>':'<button class="btn pri" data-one>Hinzufügen</button><button class="btn ghost" data-rm aria-label="Entfernen">✕</button>'}</div></div>`).join('')}</div>${rows.some(r=>r.w.ai)?AI_HINT:''}`:'';
+    $('[data-addsel]',d).hidden=!rows.some(r=>!r.tid);
+  };
+  const addItems=items=>{
+    let n=0;
+    for(const w of items){
+      const k=key(w.name);if(!k||rows.some(r=>key(r.w.name)===k))continue;
+      const ex=D.tastings.find(t=>t.sessionId===UI.sessionId&&key(t.whisky.name)===k);
+      rows.push({id:uid(),sel:!ex,w,tid:ex?.id||null});n++;
+    }
+    draw();return n;
+  };
+  const fromLines=txt=>cleanSheet(txt).map(l=>({...splitAbv(l),distillery:'',confidence:'hoch'}));
+  const finish=(n,total)=>say(n?`${n} Whisky${n>1?'s':''} erkannt. Prüfe die Liste, ändere Namen bei Bedarf und füge sie hinzu.`:total?'Alle erkannten Whiskys stehen schon in der Liste.':'Es wurde nichts erkannt. Versuche ein schärferes Foto oder tippe die Namen ein.');
+  const run=async files=>{
+    files=[...files].filter(Boolean);if(!files.length)return;
     try{
-      const text=await ocrFile(file,m=>{st.textContent=m});
-      const lines=cleanSheet(text);
-      ta.value=(ta.value.trim()?ta.value.trim()+'\n':'')+lines.join('\n');
-      st.textContent=lines.length?`${lines.length} Zeilen erkannt. Prüfe die Liste und entferne, was kein Whisky ist.`:'Es wurde kein Text erkannt. Versuche ein schärferes Foto oder tippe die Namen ein.';
-    }catch(e){st.innerHTML=`<span class="err">${esc(e.message||'Texterkennung fehlgeschlagen')}</span>`}
+      if(ai){say('KI liest '+(files.length>1?files.length+' Bilder':'das Bild')+' …');const items=await aiWhiskies({files});finish(addItems(items),items.length)}
+      else{
+        let all=[];
+        for(const f of files){say('Bild wird vorbereitet …');all=all.concat(fromLines(await ocrFile(f,m=>say(m))))}
+        finish(addItems(all),all.length);
+      }
+    }catch(e){say(e.message||'Erkennung fehlgeschlagen',true)}
+  };
+  $('[data-read]',d).onclick=async()=>{
+    const t=ta.value.trim();if(!t){ta.focus();return}
+    try{
+      if(ai){say('KI liest den Text …');const items=await aiWhiskies({text:t});finish(addItems(items),items.length)}
+      else{const items=fromLines(t);finish(addItems(items),items.length)}
+      ta.value='';
+    }catch(e){say(e.message||'Erkennung fehlgeschlagen',true)}
   };
   $('[data-photo]',d).onclick=()=>$('[data-cam]',d).click();
   $('[data-pick]',d).onclick=()=>$('[data-file]',d).click();
-  $$('input[type=file]',d).forEach(i=>i.onchange=e=>{const f=e.target.files[0];e.target.value='';run(f)});
-  $('[data-add]',d).onclick=()=>{
-    const names=ta.value.split('\n').map(x=>x.trim()).filter(Boolean);
-    if(!names.length){ta.focus();return}
-    const added=[];names.forEach((l,i)=>{const w=splitAbv(l);const t=addTastingQuiet({...w,n:i});if(t)added.push(t)});
-    const enrich=$('[name=enr]',d).checked;d.close();
-    toast(added.length?`${added.length} Whisky${added.length>1?'s':''} hinzugefügt`:'Alle Whiskys waren schon in der Degustation');
-    if(enrich&&added.length)setTimeout(()=>enrichTastings(added),1200);
+  $$('input[type=file]',d).forEach(i=>i.onchange=e=>{const f=[...e.target.files];e.target.value='';run(f)});
+  const add=r=>{
+    const name=r.w.name.trim();if(!name)return null;
+    const ex=D.tastings.find(t=>t.sessionId===UI.sessionId&&key(t.whisky.name)===key(name));
+    if(ex){r.tid=ex.id;return ex}
+    const t=addTastingQuiet({...r.w,name,n:0});r.tid=t?.id||null;
+    if(t&&$('[name=enr]',d).checked)setTimeout(()=>enrichTastings([t]),600);
+    return t;
+  };
+  list.addEventListener('input',e=>{const row=e.target.closest('.srow');const r=row&&rows.find(x=>x.id===row.dataset.id);if(!r)return;if(e.target.matches('[data-name]'))r.w.name=e.target.value;if(e.target.matches('[data-sel]'))r.sel=e.target.checked});
+  list.addEventListener('click',e=>{
+    const row=e.target.closest('.srow');if(!row)return;const r=rows.find(x=>x.id===row.dataset.id);if(!r)return;
+    if(e.target.closest('[data-rm]')){rows.splice(rows.indexOf(r),1);draw()}
+    if(e.target.closest('[data-one]')){const t=add(r);draw();if(t)openTasting(t.id)}
+    if(e.target.closest('[data-rate]')&&r.tid)openTasting(r.tid);
+  });
+  $('[data-addsel]',d).onclick=()=>{
+    const sel=rows.filter(r=>!r.tid&&r.sel&&r.w.name.trim());
+    if(!sel.length){say('Wähle mindestens einen Whisky aus.',true);return}
+    const added=sel.map(r=>add(r)).filter(Boolean);draw();
+    say(`${added.length} Whisky${added.length===1?'':'s'} hinzugefügt. Mit «Bewerten» öffnest du die Bewertung.`);
+    toast(`${added.length} Whisky${added.length===1?'':'s'} hinzugefügt`);
   };
 }
 
@@ -1307,7 +1458,7 @@ function thumbData(src,max=160){
 /* Trägt ein Produkt in die gemeinsame Datenbank ein (nur Produktdaten, nie Preise, Noten oder Notizen) */
 async function contribute(w){
   try{
-    if(!ME||D.settings.catalog!==true||!w||!w.name)return false;
+    if(!ME||D.settings.catalog!==true||!w||!w.name||w.ai)return false;
     const bc=canonGtin(w.barcode);
     if(!/^\d{8,14}$/.test(bc)||CATSEEN.has(bc))return false;
     CATSEEN.add(bc);
@@ -1439,7 +1590,7 @@ function rTast(v){
   if(!UI.sessionId&&ses[0])UI.sessionId=ses[0].id;
   const cur=D.sessions.find(s=>s.id===UI.sessionId);
   if(cur)loadBD();
-  let html=`<h2 class="ptitle">Degustationen</h2>${inviteBanners()}<div class="tools"><select id="ses" ${ses.length?'':'disabled'} style="flex:1 1 200px">${ses.map(s=>`<option value="${s.id}" ${s.id===UI.sessionId?'selected':''}>${esc(s.name)} – ${fmtDate(s.date)}</option>`).join('')||'<option>Noch keine Degustation</option>'}</select><button class="btn pri" id="newses">+ Neue Degustation</button>${cur?'<button class="btn ghost danger" id="delses">Löschen</button>':''}</div><div class="tools" style="margin-top:-8px">${cur?'<button class="btn" id="sheet">Liste scannen</button><button class="btn" id="share">Teilen</button>':''}<button class="btn" id="join">Beitreten</button></div>${cur?.groupId?`<p class="muted sm" style="margin:-8px 0 16px">${cur.host?'Du teilst diese Degustation.':'Gemeinsam mit '+esc(cur.hostName||'einem Freund')+'.'}</p>`:''}`;
+  let html=`<h2 class="ptitle">Degustationen</h2>${inviteBanners()}<div class="tools"><select id="ses" ${ses.length?'':'disabled'} style="flex:1 1 200px">${ses.map(s=>`<option value="${s.id}" ${s.id===UI.sessionId?'selected':''}>${esc(s.name)} – ${fmtDate(s.date)}</option>`).join('')||'<option>Noch keine Degustation</option>'}</select><button class="btn pri" id="newses">+ Neue Degustation</button>${cur?'<button class="btn ghost danger" id="delses">Löschen</button>':''}</div><div class="tools" style="margin-top:-8px">${cur?'<button class="btn" id="sheet">Whiskys erfassen</button><button class="btn" id="share">Teilen</button>':''}<button class="btn" id="join">Beitreten</button></div>${cur?.groupId?`<p class="muted sm" style="margin:-8px 0 16px">${cur.host?'Du teilst diese Degustation.':'Gemeinsam mit '+esc(cur.hostName||'einem Freund')+'.'}</p>`:''}`;
   if(!cur){v.innerHTML=html+'<div class="empty"><b>Starte eine Degustation</b>Lege einen Abend an, such die Whiskys per Name oder Barcode und bewerte jeden. Am Ende siehst du, was dir geschmeckt hat.</div>';bindSes();return}
   html+=`<div class="box" style="margin-bottom:16px"><label style="margin:0">Whisky zur Degustation hinzufügen</label><div class="row"><input id="tq" placeholder="Name oder Barcode (Sammlung, Datenbank, online)"><button class="btn" id="tgo">Suchen</button><button class="btn" id="tscan" title="Barcode scannen">Scannen</button><button class="btn" id="tcoll">Aus Sammlung</button></div><div class="results" id="tres"></div></div>`;
   const ts=D.tastings.filter(t=>t.sessionId===cur.id).sort((a,b)=>(b.score??-1)-(a.score??-1)||a.created-b.created);
@@ -1576,7 +1727,7 @@ function openWish(id){
   if(isNew)loadBD();
   const w=id?structuredClone(D.wishlist.find(x=>x.id===id)):{id:uid(),name:'',distillery:'',barcode:'',image:'',note:'',target:null,seen:null,prio:'normal',added:Date.now()};
   const d=modal(`<div class="mhead"><h2>${isNew?'Wunsch hinzufügen':esc(w.name)}</h2><button class="x" data-close aria-label="Schliessen">✕</button></div>
-  <div class="box"><label style="margin:0">Online suchen</label><div class="row"><input name="q" placeholder="Name oder Barcode (EAN)" enterkeyhint="search" style="min-width:0"><button class="btn" data-a="search">Suchen</button><button class="btn" data-a="scan" title="Barcode scannen">Scannen</button></div><div class="results" data-r></div></div>
+  <div class="box"><label style="margin:0">Online suchen</label><div class="row"><input name="q" placeholder="Name oder Barcode (EAN)" enterkeyhint="search" style="min-width:0"><button class="btn" data-a="search">Suchen</button><button class="btn" data-a="scan" title="Barcode scannen">Scannen</button></div>${aiRowHTML()}<div class="results" data-r></div></div>
   <div class="imgrow"><div class="pic" data-pic></div><div class="stack"><div><label>Name</label><input name="name" value="${esc(w.name)}" placeholder="z. B. Lagavulin 16"></div><div><label>Brennerei / Marke</label><input name="distillery" value="${esc(w.distillery)}"></div></div></div>
   <div class="g2"><div><label>Barcode</label><input name="barcode" inputmode="numeric" value="${esc(w.barcode)}"></div><div><label>Priorität</label><select name="prio"><option value="normal">Normal</option><option value="hoch">Hoch</option></select></div></div>
   <div class="g2"><div><label>Zielpreis (so viel will ich zahlen)</label><input name="target" type="number" step="0.05" min="0" inputmode="decimal" value="${w.target??''}"></div><div><label>Zuletzt gesehener Preis</label><input name="seen" type="number" step="0.05" min="0" inputmode="decimal" value="${w.seen??''}"></div></div>
@@ -1584,22 +1735,25 @@ function openWish(id){
   <div><label>Notiz</label><textarea name="note">${esc(w.note)}</textarea></div>
   <div class="row wrap sb">${isNew?'<span></span>':'<button class="btn danger" data-a="del">Löschen</button>'}<div class="row wrap">${isNew?'':'<button class="btn" data-a="tocoll">In Sammlung übernehmen</button>'}<button class="btn pri" data-a="save">Speichern</button></div></div>`);
   const f=n=>d.querySelector(`[name=${n}]`);
-  let img=w.image;
+  let img=w.image,aiFlag=false;
   const pic=()=>{$('[data-pic]',d).innerHTML=img?`<img src="${esc(img)}" alt="">`:PH('Foto')};pic();
   f('prio').value=w.prio||'normal';
   const links=()=>{$('[data-plinks]',d).innerHTML=priceLinks(f('name').value,f('barcode').value.trim(),f('distillery').value)};links();
   d.addEventListener('input',e=>{if(['name','barcode','distillery'].includes(e.target.name))links()});
   const pick=async it=>{
-    f('name').value=it.name;f('distillery').value=it.distillery||f('distillery').value;f('barcode').value=it.barcode||f('barcode').value;
+    f('name').value=it.name;f('distillery').value=it.distillery||f('distillery').value;f('barcode').value=it.barcode||f('barcode').value;if(it.ai)aiFlag=true;
     $('[data-r]',d).innerHTML='<p class="muted">Übernommen, Bild wird geladen …</p>';
     img=await cacheImage(it.image)||img;pic();links();$('[data-r]',d).innerHTML='<p class="ok sm">Daten übernommen.</p>';
   };
   const search=async()=>{const q=f('q').value.trim();await lookupInto($('[data-r]',d),q,pick);if(/^\d{8,14}$/.test(q)&&!f('barcode').value.trim())f('barcode').value=q};
   f('q').addEventListener('keydown',e=>{if(e.key==='Enter')search()});
-  const collect=()=>Object.assign(w,{name:f('name').value.trim(),distillery:f('distillery').value.trim(),barcode:f('barcode').value.trim(),prio:f('prio').value,target:num(f('target').value),seen:num(f('seen').value),note:f('note').value.trim(),image:img});
+  const collect=()=>Object.assign(w,{name:f('name').value.trim(),distillery:f('distillery').value.trim(),barcode:f('barcode').value.trim(),prio:f('prio').value,target:num(f('target').value),seen:num(f('seen').value),note:f('note').value.trim(),image:img,...(aiFlag||w.ai?{ai:true}:{})});
+  $('[data-aifile]',d)?.addEventListener('change',e=>{const fl=e.target.files[0];e.target.value='';aiPhoto($('[data-r]',d),fl,pick)});
   d.addEventListener('click',async e=>{
     const a=e.target.closest('[data-a]')?.dataset.a;if(!a)return;
     if(a==='search')search();
+    if(a==='aiclass'){const q=f('q').value.trim()||f('name').value.trim();if(!q){f('q').focus();return}aiSuggest($('[data-r]',d),q,pick)}
+    if(a==='aiphoto')$('[data-aifile]',d).click();
     if(a==='scan'){const c=await scanBarcode();if(c){f('q').value=c;search()}}
     if(a==='del'&&confirm('Diesen Wunsch löschen?')){del('wishlist',w.id);d.close()}
     if(a==='save'){if(!f('name').value.trim()){f('name').focus();return}collect();put('wishlist',w);d.close()}
@@ -1779,6 +1933,12 @@ function rAccount(v){
     <label class="chk"><input type="checkbox" id="catopt" ${D.settings.catalog===true?'checked':''}> Meine Flaschen mit Barcode beitragen</label>
     <p class="sm muted" style="margin:0">Name, Marke, Barcode, Alkoholgehalt, Inhalt und ein kleines Bild. Preise, Noten und Notizen bleiben privat. Die Einträge helfen allen beim Suchen und Scannen.</p>
     ${D.settings.catalog===true?`<div class="row wrap"><button class="btn" id="catall">Alle meine Barcodes jetzt beitragen (${D.bottles.filter(b=>/^\d{8,14}$/.test(String(b.barcode||'').replace(/\D/g,''))).length})</button><span class="sm muted" id="catst"></span></div>`:''}</div>
+  <div class="box"><label style="margin:0">KI-Assistent (optional)</label>
+    <p class="sm muted" style="margin:0">Mit einem eigenen API-Key von Anthropic erkennt die App Whiskys aus Fotos und Listen, ordnet Namen ein und fügt Whiskys zur Degustation hinzu. Ohne Schlüssel funktioniert alles wie bisher.</p>
+    <div><label>API-Key</label><input id="aikey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${AI.on()?'gespeichert, zum Ändern neu eingeben':'sk-ant-…'}"></div>
+    <div><label>Modell</label><select id="aimodel">${AI_MODELS.map(([id,t])=>`<option value="${id}" ${id===AI.model()?'selected':''}>${t}</option>`).join('')}</select></div>
+    <div class="row wrap"><button class="btn pri" id="aisave">Speichern</button><button class="btn" id="aitest" ${AI.on()?'':'disabled'}>Testen</button>${AI.on()?'<button class="btn ghost danger" id="aiclear">Schlüssel entfernen</button>':''}<span class="sm muted" id="aist">${AI.on()?'Aktiv':''}</span></div>
+    <p class="sm muted" style="margin:0">Der Schlüssel bleibt nur auf diesem Gerät (nicht im Konto, nicht im Backup) und muss auf jedem Gerät einzeln eingegeben werden. Anfragen gehen direkt von deinem Gerät an Anthropic. Dorthin werden Fotos und Texte gesendet, die du der KI gibst. Die Kosten laufen über dein Anthropic-Konto, richte dort am besten ein Ausgabenlimit ein. Einen Schlüssel erstellst du unter console.anthropic.com.</p></div>
   <div class="box"><label style="margin:0">Version</label><div>Whisky Vault ${APP_VERSION}</div><div><button class="btn" id="clog">Änderungsprotokoll anzeigen</button></div></div>
   <div class="box"><label style="margin:0">Quellen</label><p class="sm muted" style="margin:0">Produktdaten und Bilder: Open Food Facts, UPCitemdb und Wikidata (nicht jede Flasche ist vorhanden). Preise: Open Prices (Community-Meldungen) und Vergleichslinks zu Preisportalen.</p></div>
   <div class="box"><button class="btn danger" id="wipe">Alle meine Whisky-Daten löschen</button></div></div>`;
@@ -1786,6 +1946,10 @@ function rAccount(v){
   $('#clog').onclick=()=>showChangelog(APP_VERSION);
   $('#catopt').onchange=async e=>{D.settings.catalog=e.target.checked;saveSettings();render();if(e.target.checked){const n=await contributeAll();if(n)toast(`Danke! ${n} Flasche${n>1?'n':''} beigetragen.`)}};
   $('#catall')?.addEventListener('click',async e=>{e.target.disabled=true;CATSEEN.clear();const n=await contributeAll();$('#catst').textContent=n?`${n} neu beigetragen`:'Alles ist schon in der Datenbank.';e.target.disabled=false});
+  const aist=(t,bad)=>{const s=$('#aist');s.className='sm '+(bad?'err':'ok');s.textContent=t};
+  $('#aisave').onclick=()=>{const k=$('#aikey').value.trim();if(k&&!/^sk-ant-[\w-]{20,}$/.test(k)){aist('Das sieht nicht wie ein Anthropic-Schlüssel aus (sk-ant-…).',true);return}AI.save(k,$('#aimodel').value);$('#aikey').value='';toast(k?'KI-Schlüssel gespeichert':'Modell gespeichert');render()};
+  $('#aitest').onclick=async e=>{const b=e.target;b.disabled=true;aist('Teste …');try{AI.save('',$('#aimodel').value);await aiCall([{type:'text',text:'Antworte mit ok=true.'}],{tool:'ping',desc:'Antwort auf den Test.',schema:{type:'object',properties:{ok:{type:'boolean'}},required:['ok']},max:64});aist('Funktioniert mit '+AI_MODELS.find(x=>x[0]===AI.model())[1]+'.')}catch(err){aist(err.message,true)}b.disabled=false};
+  $('#aiclear')?.addEventListener('click',()=>{if(confirm('KI-Schlüssel von diesem Gerät entfernen?')){AI.clear();toast('Schlüssel entfernt');render()}});
   $('#sysbtn').onclick=async e=>{
     const b=e.target,st=$('#sysst');b.disabled=true;
     try{if(sysOn()){disableSys();toast('Systemmeldungen ausgeschaltet')}else{await enableSys();toast('Systemmeldungen eingeschaltet')}render()}
