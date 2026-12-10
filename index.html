@@ -1038,8 +1038,11 @@ function openBottle(id,pre,opts){
 }
 
 /* ============ Version und Änderungsprotokoll ============ */
-const APP_VERSION='1.14.0';
+const APP_VERSION='1.14.1';
 const CHANGELOG=[
+  {v:'1.14.1',d:'2026-12-10',t:[
+    'KI-Assistent: nutzt jetzt die aktuell angebotenen Gemini-Modelle (3.8 Flash, 3.5 Flash-Lite, 4 Carbon). Die bisherigen 2.5-Modelle sind bei Google veraltet. Eine gespeicherte alte Auswahl wird automatisch ersetzt.',
+  ]},
   {v:'1.14.0',d:'2026-12-10',t:[
     'Neu: KI-Assistent (optional, eigener Google-Gemini-API-Key unter Konto). Die KI erkennt Whiskys aus Fotos von Listen, Etiketten und Flaschen oder aus eingefügtem Text und ordnet Namen ein.',
     'Degustation: «Liste scannen» heisst jetzt «Whiskys erfassen». Erkannte Whiskys erscheinen als Liste, die du prüfen, einzeln hinzufügen (mit Bewertung) oder gesammelt übernehmen kannst. Mehrere Bilder sind möglich.',
@@ -1272,10 +1275,10 @@ async function enrichTastings(list){
   toast('Daten ergänzt');
 }
 /* ============ KI-Assistent (optional, eigener API-Key, nur auf diesem Gerät gespeichert) ============ */
-const AI_MODELS=[['gemini-2.5-flash','Gemini 2.5 Flash (empfohlen, gratis nutzbar)'],['gemini-2.5-flash-lite','Gemini 2.5 Flash-Lite (schnell, höheres Gratis-Limit)'],['gemini-2.5-pro','Gemini 2.5 Pro (am genauesten, meist nicht gratis)']];
+const AI_MODELS=[['gemini-3.8-flash','Gemini 3.8 Flash (empfohlen)'],['gemini-3.5-flash-lite','Gemini 3.5 Flash-Lite (schnell, günstig)'],['gemini-4-carbon','Gemini 4 Carbon (am genauesten)']];
 const AI={
   key:()=>{try{const k=localStorage.getItem('wv-ai-key')||'';return /^AIza[\w-]{20,}$/.test(k)?k:''}catch{return ''}},
-  model:()=>{try{const m=localStorage.getItem('wv-ai-model');return AI_MODELS.some(x=>x[0]===m)?m:'gemini-2.5-flash'}catch{return 'gemini-2.5-flash'}},
+  model:()=>{try{const m=localStorage.getItem('wv-ai-model');return AI_MODELS.some(x=>x[0]===m)?m:'gemini-3.8-flash'}catch{return 'gemini-3.8-flash'}},
   on:()=>!!AI.key(),
   save(k,m){try{if(k)localStorage.setItem('wv-ai-key',k);localStorage.setItem('wv-ai-model',m)}catch{}},
   clear(){try{localStorage.removeItem('wv-ai-key')}catch{}}
