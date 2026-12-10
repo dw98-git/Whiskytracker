@@ -42,7 +42,7 @@ Whisky Vault beantwortet das in Sekunden. Flasche scannen oder Namen eintippen, 
 - Du hältst fest, ob du ihn kaufen würdest, und siehst am Ende, was dir geschmeckt hat.
 - Bewertete Whiskys übernimmst du mit einem Tipp in die Sammlung.
 - **Whiskys erfassen:** Blatt, Etiketten oder Flaschen fotografieren (oder Text einfügen). Die App liest die Namen, du prüfst die erkannte Liste und fügst die Whiskys einzeln mit Bewertung oder alle auf einmal hinzu. Mit einem eigenen KI-Schlüssel (optional) erkennt die App deutlich mehr.
-- **KI-Assistent (optional):** Wer einen eigenen, kostenlosen Google-Gemini-API-Key einträgt, bekommt Hilfe beim Einordnen von Namen und bei Foto-Erkennung von Listen, Etiketten und Flaschen. Der Schlüssel bleibt nur auf dem eigenen Gerät.
+- **KI-Assistent (optional):** Wer einen eigenen, kostenlosen Google-Gemini-API-Key einträgt, bekommt Hilfe beim Einordnen von Namen und bei Foto-Erkennung von Listen, Etiketten und Flaschen. Der Schlüssel bleibt nur auf dem eigenen Gerät. Wählbar sind die aktuellen Gemini-Modelle 3.8 Flash (Standard), 3.5 Flash-Lite und 4 Carbon.
 - **Degustation teilen:** Einer erfasst alle Whiskys und teilt die Degustation per **QR-Code** oder Link. Die anderen treten per Scan bei und sehen alle Whiskys, neue kommen automatisch dazu. Bewertungen bleiben bei jedem privat.
 
 ### Kaufliste und Preise
