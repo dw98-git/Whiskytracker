@@ -256,7 +256,7 @@ code{font-family:var(--mono);font-size:.9em;color:var(--copper2)}
 <script type="module">
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,createUserWithEmailAndPassword,GoogleAuthProvider,signInWithPopup,sendPasswordResetEmail,sendEmailVerification,updateProfile,signOut} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
-import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,getDoc,setDoc,deleteDoc,collection,onSnapshot,query,where,orderBy,limit,getDocs,writeBatch} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,getDoc,setDoc,deleteDoc,deleteField,collection,onSnapshot,query,where,orderBy,limit,getDocs,writeBatch} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 
 /* =====================================================================
    1) HIER DEINE FIREBASE-WERTE EINTRAGEN
@@ -297,7 +297,7 @@ const fail=e=>{console.error(e);toast('Speichern fehlgeschlagen: '+(e.code||e.me
 /* ============ Zustand ============ */
 const blankD=()=>({bottles:[],sessions:[],tastings:[],wishlist:[],settings:{currency:'CHF'}});
 const blankFR=()=>({friends:[],incoming:[],outgoing:[],invitesIn:[],invitesOut:[],activity:{},profiles:{}});
-let ME=null,PROFILE=null,D=blankD(),FR=blankFR(),LEGACY=null,unsubs=[],PENDING_NAME=null;
+let AI_SYNC=false,ME=null,PROFILE=null,D=blankD(),FR=blankFR(),LEGACY=null,unsubs=[],PENDING_NAME=null;
 let UI={tab:'sammlung',collView:'liste',layout:(()=>{try{return localStorage.getItem('wv-layout')==='liste'?'liste':'karten'}catch{return 'karten'}})(),sort:'name',filter:'alle',q:'',sessionId:null,kaufMode:'kauf',loading:true,friend:null,authMode:'login'};
 let raf;const sched=()=>{cancelAnimationFrame(raf);raf=requestAnimationFrame(render)};
 
@@ -363,7 +363,7 @@ async function ensureProfile(){
 function startListeners(){
   const u=ME.uid,L=(q,fn)=>unsubs.push(onSnapshot(q,fn,e=>{console.error(e);toast('Sync-Fehler: '+(e.code||e.message))}));
   L(doc(db,'profiles',u),s=>{PROFILE=s.data()||null;sched()});
-  L(doc(db,'users',u),s=>{D.settings={currency:'CHF',...(s.data()?.settings||{})};LOADED.u=true;sched()});
+  L(doc(db,'users',u),s=>{const a=s.data()?.ai;AI_SYNC=!!(a&&/^AIza[\w-]{20,}$/.test(a.key||''));if(AI_SYNC)AI.adopt(a.key,a.model);D.settings={currency:'CHF',...(s.data()?.settings||{})};LOADED.u=true;sched()});
   L(collection(db,'users',u,'bottles'),s=>{D.bottles=s.docs.map(d=>d.data());UI.loading=false;sched()});
   L(collection(db,'users',u,'sessions'),s=>{D.sessions=s.docs.map(d=>d.data());LOADED.s=true;watchGroups();sched()});
   L(collection(db,'users',u,'tastings'),s=>{D.tastings=s.docs.map(d=>d.data());LOADED.t=true;sched()});
@@ -1038,8 +1038,11 @@ function openBottle(id,pre,opts){
 }
 
 /* ============ Version und Änderungsprotokoll ============ */
-const APP_VERSION='1.14.1';
+const APP_VERSION='1.15.0';
 const CHANGELOG=[
+  {v:'1.15.0',d:'2026-12-10',t:[
+    'KI-Schlüssel auf allen Geräten: Unter Konto → KI-Assistent kannst du den Schlüssel optional in deinem Konto speichern. Er wird dann auf jedem Gerät nach der Anmeldung übernommen und beim Abmelden vom Gerät entfernt.',
+  ]},
   {v:'1.14.1',d:'2026-12-10',t:[
     'KI-Assistent: nutzt jetzt die aktuell angebotenen Gemini-Modelle (3.8 Flash, 3.5 Flash-Lite, 4 Carbon). Die bisherigen 2.5-Modelle sind bei Google veraltet. Eine gespeicherte alte Auswahl wird automatisch ersetzt.',
   ]},
@@ -1281,7 +1284,10 @@ const AI={
   model:()=>{try{const m=localStorage.getItem('wv-ai-model');return AI_MODELS.some(x=>x[0]===m)?m:'gemini-3.8-flash'}catch{return 'gemini-3.8-flash'}},
   on:()=>!!AI.key(),
   save(k,m){try{if(k)localStorage.setItem('wv-ai-key',k);localStorage.setItem('wv-ai-model',m)}catch{}},
-  clear(){try{localStorage.removeItem('wv-ai-key')}catch{}}
+  clear(){try{localStorage.removeItem('wv-ai-key')}catch{}},
+  adopt(k,m){try{localStorage.setItem('wv-ai-key',k);if(AI_MODELS.some(x=>x[0]===m))localStorage.setItem('wv-ai-model',m)}catch{}},
+  push(){const k=AI.key();if(!k||!ME)return Promise.resolve();return setDoc(doc(db,'users',ME.uid),{ai:{key:k,model:AI.model(),ts:Date.now()}},{merge:true})},
+  unsync(){return ME?setDoc(doc(db,'users',ME.uid),{ai:deleteField()},{merge:true}):Promise.resolve()}
 };
 const AI_SYSTEM=`Du bist der Assistent einer Whisky-Sammel-App (Sprache: Deutsch, Schweiz). Du erkennst Whiskys aus Fotos (Etiketten, Flaschen, Degustationslisten, Menükarten) oder aus Text und beschreibst sie mit den verlässlich bekannten Eckdaten.
 Regeln:
@@ -1941,8 +1947,9 @@ function rAccount(v){
     <p class="sm muted" style="margin:0">Mit einem eigenen, kostenlosen API-Key von Google Gemini erkennt die App Whiskys aus Fotos und Listen, ordnet Namen ein und fügt Whiskys zur Degustation hinzu. Ohne Schlüssel funktioniert alles wie bisher.</p>
     <div><label>API-Key</label><input id="aikey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${AI.on()?'gespeichert, zum Ändern neu eingeben':'AIza…'}"></div>
     <div><label>Modell</label><select id="aimodel">${AI_MODELS.map(([id,t])=>`<option value="${id}" ${id===AI.model()?'selected':''}>${t}</option>`).join('')}</select></div>
+    <label class="chk"><input type="checkbox" id="aisync" ${AI_SYNC?'checked':''}> Auf allen meinen Geräten verwenden (im Konto speichern)</label>
     <div class="row wrap"><button class="btn pri" id="aisave">Speichern</button><button class="btn" id="aitest" ${AI.on()?'':'disabled'}>Testen</button>${AI.on()?'<button class="btn ghost danger" id="aiclear">Schlüssel entfernen</button>':''}<span class="sm muted" id="aist">${AI.on()?'Aktiv':''}</span></div>
-    <p class="sm muted" style="margin:0">Der Schlüssel bleibt nur auf diesem Gerät (nicht im Konto, nicht im Backup) und muss auf jedem Gerät einzeln eingegeben werden. Anfragen gehen direkt von deinem Gerät an Google. Dorthin werden Fotos und Texte gesendet, die du der KI gibst. Im kostenlosen Tarif darf Google diese Inhalte zur Verbesserung seiner Produkte verwenden, sende daher nichts Privates. Das Gratis-Kontingent ist begrenzt (Anfragen pro Minute und Tag). Einen kostenlosen Schlüssel erstellst du unter aistudio.google.com/apikey.</p></div>
+    <p class="sm muted" style="margin:0">Standardmässig bleibt der Schlüssel nur auf diesem Gerät (nicht im Konto, nicht im Backup). Mit dem Haken oben wird er in deinem Konto abgelegt und auf jedem Gerät nach der Anmeldung übernommen. Nur du kannst ihn lesen, aber wer Zugriff auf dein Konto bekommt, sieht ihn ebenfalls. Beim Abmelden wird er vom Gerät entfernt. Anfragen gehen direkt von deinem Gerät an Google. Dorthin werden Fotos und Texte gesendet, die du der KI gibst. Im kostenlosen Tarif darf Google diese Inhalte zur Verbesserung seiner Produkte verwenden, sende daher nichts Privates. Das Gratis-Kontingent ist begrenzt (Anfragen pro Minute und Tag). Einen kostenlosen Schlüssel erstellst du unter aistudio.google.com/apikey.</p></div>
   <div class="box"><label style="margin:0">Version</label><div>Whisky Vault ${APP_VERSION}</div><div><button class="btn" id="clog">Änderungsprotokoll anzeigen</button></div></div>
   <div class="box"><label style="margin:0">Quellen</label><p class="sm muted" style="margin:0">Produktdaten und Bilder: Open Food Facts, UPCitemdb und Wikidata (nicht jede Flasche ist vorhanden). Preise: Open Prices (Community-Meldungen) und Vergleichslinks zu Preisportalen.</p></div>
   <div class="box"><button class="btn danger" id="wipe">Alle meine Whisky-Daten löschen</button></div></div>`;
@@ -1951,9 +1958,11 @@ function rAccount(v){
   $('#catopt').onchange=async e=>{D.settings.catalog=e.target.checked;saveSettings();render();if(e.target.checked){const n=await contributeAll();if(n)toast(`Danke! ${n} Flasche${n>1?'n':''} beigetragen.`)}};
   $('#catall')?.addEventListener('click',async e=>{e.target.disabled=true;CATSEEN.clear();const n=await contributeAll();$('#catst').textContent=n?`${n} neu beigetragen`:'Alles ist schon in der Datenbank.';e.target.disabled=false});
   const aist=(t,bad)=>{const s=$('#aist');s.className='sm '+(bad?'err':'ok');s.textContent=t};
-  $('#aisave').onclick=()=>{const k=$('#aikey').value.trim();if(k&&!/^AIza[\w-]{20,}$/.test(k)){aist('Das sieht nicht wie ein Google-Schlüssel aus (AIza…).',true);return}AI.save(k,$('#aimodel').value);$('#aikey').value='';toast(k?'KI-Schlüssel gespeichert':'Modell gespeichert');render()};
+  $('#aisave').onclick=()=>{const k=$('#aikey').value.trim();if(k&&!/^AIza[\w-]{20,}$/.test(k)){aist('Das sieht nicht wie ein Google-Schlüssel aus (AIza…).',true);return}AI.save(k,$('#aimodel').value);$('#aikey').value='';const sy=$('#aisync').checked;
+    if(sy&&!AI.on()){aist('Gib zuerst einen Schlüssel ein.',true);return}
+    (sy?AI.push():AI_SYNC?AI.unsync():Promise.resolve()).then(()=>{toast(sy?'KI-Schlüssel im Konto gespeichert':k?'KI-Schlüssel gespeichert':'Modell gespeichert');render()}).catch(err=>{fail(err);aist('Im Konto speichern hat nicht geklappt. Der Schlüssel gilt nur auf diesem Gerät.',true)})};
   $('#aitest').onclick=async e=>{const b=e.target;b.disabled=true;aist('Teste …');try{AI.save('',$('#aimodel').value);await aiCall([{text:'Antworte mit ok=true.'}],{schema:{type:'OBJECT',properties:{ok:{type:'BOOLEAN'}},required:['ok']},max:512});aist('Funktioniert mit '+AI_MODELS.find(x=>x[0]===AI.model())[1]+'.')}catch(err){aist(err.message,true)}b.disabled=false};
-  $('#aiclear')?.addEventListener('click',()=>{if(confirm('KI-Schlüssel von diesem Gerät entfernen?')){AI.clear();toast('Schlüssel entfernt');render()}});
+  $('#aiclear')?.addEventListener('click',()=>{if(!confirm(AI_SYNC?'KI-Schlüssel von diesem Gerät und aus deinem Konto (alle Geräte) entfernen?':'KI-Schlüssel von diesem Gerät entfernen?'))return;AI.clear();(AI_SYNC?AI.unsync():Promise.resolve()).catch(fail);toast('Schlüssel entfernt');render()});
   $('#sysbtn').onclick=async e=>{
     const b=e.target,st=$('#sysst');b.disabled=true;
     try{if(sysOn()){disableSys();toast('Systemmeldungen ausgeschaltet')}else{await enableSys();toast('Systemmeldungen eingeschaltet')}render()}
@@ -1986,7 +1995,7 @@ $('#tabs').addEventListener('click',e=>{const b=e.target.closest('button');if(b)
 
 if(!CONFIGURED){$('#tabs').hidden=true;renderAuth()}
 else onAuthStateChanged(auth,async u=>{
-  stopListeners();ME=u;PROFILE=null;D=blankD();FR=blankFR();UI.friend=null;UI.loading=true;LEGACY=null;UI.catAsked=false;CATSEEN.clear();
+  stopListeners();if(AI_SYNC)AI.clear();AI_SYNC=false;ME=u;PROFILE=null;D=blankD();FR=blankFR();UI.friend=null;UI.loading=true;LEGACY=null;UI.catAsked=false;CATSEEN.clear();
   $('#tabs').hidden=!u;
   $('#chip').textContent=u?(u.displayName||u.email||''):'';
   updateBell();
