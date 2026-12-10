@@ -1041,7 +1041,7 @@ function openBottle(id,pre,opts){
 const APP_VERSION='1.14.0';
 const CHANGELOG=[
   {v:'1.14.0',d:'2026-12-10',t:[
-    'Neu: KI-Assistent (optional, eigener Anthropic-API-Key unter Konto). Die KI erkennt Whiskys aus Fotos von Listen, Etiketten und Flaschen oder aus eingefügtem Text und ordnet Namen ein.',
+    'Neu: KI-Assistent (optional, eigener Google-Gemini-API-Key unter Konto). Die KI erkennt Whiskys aus Fotos von Listen, Etiketten und Flaschen oder aus eingefügtem Text und ordnet Namen ein.',
     'Degustation: «Liste scannen» heisst jetzt «Whiskys erfassen». Erkannte Whiskys erscheinen als Liste, die du prüfen, einzeln hinzufügen (mit Bewertung) oder gesammelt übernehmen kannst. Mehrere Bilder sind möglich.',
     'Beim Erfassen einer Flasche oder eines Wunsches: «Mit KI einordnen» und «Foto analysieren». KI-Vorschläge werden nicht in die gemeinsame Datenbank übernommen.',
   ]},
@@ -1272,10 +1272,10 @@ async function enrichTastings(list){
   toast('Daten ergänzt');
 }
 /* ============ KI-Assistent (optional, eigener API-Key, nur auf diesem Gerät gespeichert) ============ */
-const AI_MODELS=[['claude-haiku-5-5','Haiku 5.5 (schnell, günstig)'],['claude-sonnet-5-5','Sonnet 5.5 (empfohlen)'],['claude-opus-5-5','Opus 5.5 (am genauesten)']];
+const AI_MODELS=[['gemini-2.5-flash','Gemini 2.5 Flash (empfohlen, gratis nutzbar)'],['gemini-2.5-flash-lite','Gemini 2.5 Flash-Lite (schnell, höheres Gratis-Limit)'],['gemini-2.5-pro','Gemini 2.5 Pro (am genauesten, meist nicht gratis)']];
 const AI={
-  key:()=>{try{return localStorage.getItem('wv-ai-key')||''}catch{return ''}},
-  model:()=>{try{const m=localStorage.getItem('wv-ai-model');return AI_MODELS.some(x=>x[0]===m)?m:'claude-sonnet-5-5'}catch{return 'claude-sonnet-5-5'}},
+  key:()=>{try{const k=localStorage.getItem('wv-ai-key')||'';return /^AIza[\w-]{20,}$/.test(k)?k:''}catch{return ''}},
+  model:()=>{try{const m=localStorage.getItem('wv-ai-model');return AI_MODELS.some(x=>x[0]===m)?m:'gemini-2.5-flash'}catch{return 'gemini-2.5-flash'}},
   on:()=>!!AI.key(),
   save(k,m){try{if(k)localStorage.setItem('wv-ai-key',k);localStorage.setItem('wv-ai-model',m)}catch{}},
   clear(){try{localStorage.removeItem('wv-ai-key')}catch{}}
@@ -1288,37 +1288,38 @@ Regeln:
 - Behalte die Reihenfolge der Vorlage bei und nenne jeden Whisky nur einmal.
 - Schreibe den Namen so, dass man ihn in Datenbanken findet (z. B. «Lagavulin 16 Years Old», «Glen Moray Elgin Classic»), ohne Nummerierung und ohne Preis.
 - confidence: «hoch», wenn eindeutig lesbar oder bekannt; «mittel», wenn teilweise geraten; «tief», wenn unsicher. Schreibe bei Unsicherheit einen kurzen Hinweis in note.`;
-const AI_ITEM={type:'object',properties:{
-  name:{type:'string',description:'Produktname inkl. Altersangabe'},
-  distillery:{type:'string',description:'Brennerei oder Marke, leer wenn unbekannt'},
-  age:{type:['integer','null'],description:'Alter in Jahren'},
-  abv:{type:['number','null'],description:'Alkohol in % vol'},
-  volume:{type:['integer','null'],description:'Inhalt in ml'},
-  region:{type:'string'},cask:{type:'string'},bottler:{type:'string'},
-  note:{type:'string',description:'Kurzer Hinweis, z. B. Unsicherheit oder Fundstelle'},
-  confidence:{type:'string',enum:['hoch','mittel','tief']}},required:['name','confidence']};
-const AI_SCHEMA={type:'object',properties:{whiskies:{type:'array',items:AI_ITEM},remark:{type:'string',description:'Optionaler Hinweis an die Person'}},required:['whiskies']};
-async function aiCall(content,{tool='whiskies',desc='Meldet die erkannten Whiskys.',schema=AI_SCHEMA,max=4096}={}){
+const AI_ITEM={type:'OBJECT',properties:{
+  name:{type:'STRING',description:'Produktname inkl. Altersangabe'},
+  distillery:{type:'STRING',description:'Brennerei oder Marke, leer wenn unbekannt'},
+  age:{type:'INTEGER',nullable:true,description:'Alter in Jahren'},
+  abv:{type:'NUMBER',nullable:true,description:'Alkohol in % vol'},
+  volume:{type:'INTEGER',nullable:true,description:'Inhalt in ml'},
+  region:{type:'STRING'},cask:{type:'STRING'},bottler:{type:'STRING'},
+  note:{type:'STRING',description:'Kurzer Hinweis, z. B. Unsicherheit oder Fundstelle'},
+  confidence:{type:'STRING',enum:['hoch','mittel','tief']}},required:['name','confidence']};
+const AI_SCHEMA={type:'OBJECT',properties:{whiskies:{type:'ARRAY',items:AI_ITEM},remark:{type:'STRING',description:'Optionaler Hinweis an die Person'}},required:['whiskies']};
+async function aiCall(parts,{schema=AI_SCHEMA,max=8192}={}){
   const key=AI.key();if(!key)throw new Error('Kein KI-Schlüssel hinterlegt (Konto → KI-Assistent).');
   const ac=new AbortController(),to=setTimeout(()=>ac.abort(),90000);
   let r;
   try{
-    r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',signal:ac.signal,headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
-      body:JSON.stringify({model:AI.model(),max_tokens:max,system:AI_SYSTEM,messages:[{role:'user',content}],tools:[{name:tool,description:desc,input_schema:schema}],tool_choice:{type:'tool',name:tool}})});
+    r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${AI.model()}:generateContent`,{method:'POST',signal:ac.signal,headers:{'content-type':'application/json','x-goog-api-key':key},
+      body:JSON.stringify({systemInstruction:{parts:[{text:AI_SYSTEM}]},contents:[{role:'user',parts}],generationConfig:{responseMimeType:'application/json',responseSchema:schema,maxOutputTokens:max,temperature:0.2}})});
   }catch(e){throw new Error(e.name==='AbortError'?'Die KI hat nicht rechtzeitig geantwortet.':'Die KI ist nicht erreichbar. Prüfe deine Verbindung.')}
   finally{clearTimeout(to)}
   let j={};try{j=await r.json()}catch{}
   if(!r.ok){
     const m=String(j?.error?.message||'');
-    throw new Error(r.status===401?'Der KI-Schlüssel ist ungültig.':r.status===403?'Der KI-Schlüssel hat dafür keine Berechtigung.':/credit|balance/i.test(m)?'Das Guthaben deines KI-Kontos ist aufgebraucht.':r.status===429?'Zu viele Anfragen oder Limit erreicht. Versuche es später nochmals.':r.status===404?'Dieses Modell ist für deinen Schlüssel nicht verfügbar. Wähle im Konto ein anderes.':'KI-Fehler ('+r.status+'): '+m.slice(0,120));
+    throw new Error(r.status===400&&/api key/i.test(m)?'Der KI-Schlüssel ist ungültig.':r.status===401||r.status===403?'Der KI-Schlüssel ist ungültig oder hat dafür keine Berechtigung.':r.status===429?'Das Gratis-Limit von Google ist erreicht (Anfragen pro Minute oder Tag). Warte kurz oder versuche es später nochmals.':r.status===404?'Dieses Modell ist für deinen Schlüssel nicht verfügbar. Wähle im Konto ein anderes.':r.status===503||r.status===500?'Google ist gerade überlastet. Versuche es gleich nochmals.':'KI-Fehler ('+r.status+'): '+m.slice(0,120));
   }
-  const u=(j.content||[]).find(b=>b.type==='tool_use');
-  if(!u)throw new Error('Die KI hat keine verwertbare Antwort geliefert.');
-  return u.input||{};
+  if(j.promptFeedback?.blockReason)throw new Error('Google hat die Anfrage blockiert ('+j.promptFeedback.blockReason+').');
+  const c=(j.candidates||[])[0],txt=(c?.content?.parts||[]).map(p=>p.text||'').join('');
+  if(!txt)throw new Error('Die KI hat keine verwertbare Antwort geliefert.');
+  try{return JSON.parse(txt)}catch{throw new Error(c?.finishReason==='MAX_TOKENS'?'Die Antwort der KI war zu lang und wurde abgeschnitten. Versuche weniger Bilder auf einmal.':'Die KI hat keine verwertbare Antwort geliefert.')}
 }
 async function aiImageBlock(file){
   const url=await fileToDataURL(file,1568);
-  return{type:'image',source:{type:'base64',media_type:'image/jpeg',data:url.split(',')[1]}};
+  return{inlineData:{mimeType:'image/jpeg',data:url.split(',')[1]}};
 }
 const aiNum=x=>{const n=Number(x);return x==null||x===''||!isFinite(n)||n<=0?null:n};
 function aiItems(res){
@@ -1335,12 +1336,12 @@ function aiItems(res){
 async function aiWhiskies({files=[],text=''}){
   const content=[];
   for(const f of files.slice(0,6))content.push(await aiImageBlock(f));
-  content.push({type:'text',text:(files.length?`Erkenne alle Whiskys auf ${files.length>1?'diesen Bildern':'diesem Bild'}.`:'Erkenne alle Whiskys in diesem Text.')+(text?`\n\n${text.slice(0,6000)}`:'')});
+  content.push({text:(files.length?`Erkenne alle Whiskys auf ${files.length>1?'diesen Bildern':'diesem Bild'}.`:'Erkenne alle Whiskys in diesem Text.')+(text?`\n\n${text.slice(0,6000)}`:'')});
   return aiItems(await aiCall(content));
 }
 /* Einen Namen einordnen: bis zu drei plausible Abfüllungen */
 async function aiClassify(name){
-  const res=await aiCall([{type:'text',text:`Ordne diesen Whisky ein: «${name.slice(0,200)}». Nenne bis zu drei plausible Abfüllungen, die wahrscheinlichste zuerst. Setze nur Angaben, die du für genau diese Abfüllung sicher weisst.`}]);
+  const res=await aiCall([{text:`Ordne diesen Whisky ein: «${name.slice(0,200)}». Nenne bis zu drei plausible Abfüllungen, die wahrscheinlichste zuerst. Setze nur Angaben, die du für genau diese Abfüllung sicher weisst.`}]);
   return aiItems(res).slice(0,3);
 }
 function renderPickItems(el,items,onPick,extra=''){
@@ -1934,11 +1935,11 @@ function rAccount(v){
     <p class="sm muted" style="margin:0">Name, Marke, Barcode, Alkoholgehalt, Inhalt und ein kleines Bild. Preise, Noten und Notizen bleiben privat. Die Einträge helfen allen beim Suchen und Scannen.</p>
     ${D.settings.catalog===true?`<div class="row wrap"><button class="btn" id="catall">Alle meine Barcodes jetzt beitragen (${D.bottles.filter(b=>/^\d{8,14}$/.test(String(b.barcode||'').replace(/\D/g,''))).length})</button><span class="sm muted" id="catst"></span></div>`:''}</div>
   <div class="box"><label style="margin:0">KI-Assistent (optional)</label>
-    <p class="sm muted" style="margin:0">Mit einem eigenen API-Key von Anthropic erkennt die App Whiskys aus Fotos und Listen, ordnet Namen ein und fügt Whiskys zur Degustation hinzu. Ohne Schlüssel funktioniert alles wie bisher.</p>
-    <div><label>API-Key</label><input id="aikey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${AI.on()?'gespeichert, zum Ändern neu eingeben':'sk-ant-…'}"></div>
+    <p class="sm muted" style="margin:0">Mit einem eigenen, kostenlosen API-Key von Google Gemini erkennt die App Whiskys aus Fotos und Listen, ordnet Namen ein und fügt Whiskys zur Degustation hinzu. Ohne Schlüssel funktioniert alles wie bisher.</p>
+    <div><label>API-Key</label><input id="aikey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${AI.on()?'gespeichert, zum Ändern neu eingeben':'AIza…'}"></div>
     <div><label>Modell</label><select id="aimodel">${AI_MODELS.map(([id,t])=>`<option value="${id}" ${id===AI.model()?'selected':''}>${t}</option>`).join('')}</select></div>
     <div class="row wrap"><button class="btn pri" id="aisave">Speichern</button><button class="btn" id="aitest" ${AI.on()?'':'disabled'}>Testen</button>${AI.on()?'<button class="btn ghost danger" id="aiclear">Schlüssel entfernen</button>':''}<span class="sm muted" id="aist">${AI.on()?'Aktiv':''}</span></div>
-    <p class="sm muted" style="margin:0">Der Schlüssel bleibt nur auf diesem Gerät (nicht im Konto, nicht im Backup) und muss auf jedem Gerät einzeln eingegeben werden. Anfragen gehen direkt von deinem Gerät an Anthropic. Dorthin werden Fotos und Texte gesendet, die du der KI gibst. Die Kosten laufen über dein Anthropic-Konto, richte dort am besten ein Ausgabenlimit ein. Einen Schlüssel erstellst du unter console.anthropic.com.</p></div>
+    <p class="sm muted" style="margin:0">Der Schlüssel bleibt nur auf diesem Gerät (nicht im Konto, nicht im Backup) und muss auf jedem Gerät einzeln eingegeben werden. Anfragen gehen direkt von deinem Gerät an Google. Dorthin werden Fotos und Texte gesendet, die du der KI gibst. Im kostenlosen Tarif darf Google diese Inhalte zur Verbesserung seiner Produkte verwenden, sende daher nichts Privates. Das Gratis-Kontingent ist begrenzt (Anfragen pro Minute und Tag). Einen kostenlosen Schlüssel erstellst du unter aistudio.google.com/apikey.</p></div>
   <div class="box"><label style="margin:0">Version</label><div>Whisky Vault ${APP_VERSION}</div><div><button class="btn" id="clog">Änderungsprotokoll anzeigen</button></div></div>
   <div class="box"><label style="margin:0">Quellen</label><p class="sm muted" style="margin:0">Produktdaten und Bilder: Open Food Facts, UPCitemdb und Wikidata (nicht jede Flasche ist vorhanden). Preise: Open Prices (Community-Meldungen) und Vergleichslinks zu Preisportalen.</p></div>
   <div class="box"><button class="btn danger" id="wipe">Alle meine Whisky-Daten löschen</button></div></div>`;
@@ -1947,8 +1948,8 @@ function rAccount(v){
   $('#catopt').onchange=async e=>{D.settings.catalog=e.target.checked;saveSettings();render();if(e.target.checked){const n=await contributeAll();if(n)toast(`Danke! ${n} Flasche${n>1?'n':''} beigetragen.`)}};
   $('#catall')?.addEventListener('click',async e=>{e.target.disabled=true;CATSEEN.clear();const n=await contributeAll();$('#catst').textContent=n?`${n} neu beigetragen`:'Alles ist schon in der Datenbank.';e.target.disabled=false});
   const aist=(t,bad)=>{const s=$('#aist');s.className='sm '+(bad?'err':'ok');s.textContent=t};
-  $('#aisave').onclick=()=>{const k=$('#aikey').value.trim();if(k&&!/^sk-ant-[\w-]{20,}$/.test(k)){aist('Das sieht nicht wie ein Anthropic-Schlüssel aus (sk-ant-…).',true);return}AI.save(k,$('#aimodel').value);$('#aikey').value='';toast(k?'KI-Schlüssel gespeichert':'Modell gespeichert');render()};
-  $('#aitest').onclick=async e=>{const b=e.target;b.disabled=true;aist('Teste …');try{AI.save('',$('#aimodel').value);await aiCall([{type:'text',text:'Antworte mit ok=true.'}],{tool:'ping',desc:'Antwort auf den Test.',schema:{type:'object',properties:{ok:{type:'boolean'}},required:['ok']},max:64});aist('Funktioniert mit '+AI_MODELS.find(x=>x[0]===AI.model())[1]+'.')}catch(err){aist(err.message,true)}b.disabled=false};
+  $('#aisave').onclick=()=>{const k=$('#aikey').value.trim();if(k&&!/^AIza[\w-]{20,}$/.test(k)){aist('Das sieht nicht wie ein Google-Schlüssel aus (AIza…).',true);return}AI.save(k,$('#aimodel').value);$('#aikey').value='';toast(k?'KI-Schlüssel gespeichert':'Modell gespeichert');render()};
+  $('#aitest').onclick=async e=>{const b=e.target;b.disabled=true;aist('Teste …');try{AI.save('',$('#aimodel').value);await aiCall([{text:'Antworte mit ok=true.'}],{schema:{type:'OBJECT',properties:{ok:{type:'BOOLEAN'}},required:['ok']},max:512});aist('Funktioniert mit '+AI_MODELS.find(x=>x[0]===AI.model())[1]+'.')}catch(err){aist(err.message,true)}b.disabled=false};
   $('#aiclear')?.addEventListener('click',()=>{if(confirm('KI-Schlüssel von diesem Gerät entfernen?')){AI.clear();toast('Schlüssel entfernt');render()}});
   $('#sysbtn').onclick=async e=>{
     const b=e.target,st=$('#sysst');b.disabled=true;
